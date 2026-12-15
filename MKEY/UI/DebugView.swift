@@ -92,7 +92,6 @@ struct DebugView: View {
                     .listRowBackground(MColor.card(night))
                 }
                 .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
         }
     }
