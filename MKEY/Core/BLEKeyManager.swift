@@ -54,9 +54,6 @@ final class BLEKeyManager: NSObject, ObservableObject {
 
     func bind(state: AppState) {
         self.state = state
-        if let saved = state.savedDeviceName, !saved.isEmpty {
-            connectedName = ""
-        }
     }
 
     func start() {
