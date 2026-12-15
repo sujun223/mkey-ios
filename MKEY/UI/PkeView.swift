@@ -1,0 +1,162 @@
+import SwiftUI
+
+struct PkeView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var ble: BLEKeyManager
+    @Environment(\.dismiss) private var dismiss
+
+    private var night: Bool { state.isNight }
+
+    var body: some View {
+        ZStack {
+            MColor.bg(isNight: night).ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    nav
+                    signalCard
+                    sliders
+                    rows
+                    hint
+                }
+                .padding(.bottom, 30)
+            }
+        }
+    }
+
+    private var nav: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(MColor.text(night))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().stroke(MColor.line(night), lineWidth: 1))
+            }
+            Spacer()
+            Text("靠近解锁 · 远离上锁")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(MColor.text(night))
+            Spacer()
+            Color.clear.frame(width: 30, height: 30)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
+
+    private var signalCard: some View {
+        MCard(night: night, padding: 18) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("PROXIMITY KEY")
+                    .font(.system(size: 11, weight: .bold)).tracking(2)
+                    .foregroundColor(MColor.sub(night))
+
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(ble.rssi)")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundColor(MColor.text(night))
+                    Text("dBm").font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(MColor.sub(night))
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("约 \(String(format: "%.1f", state.pkeEngine.meters)) m")
+                            .font(.system(size: 13)).foregroundColor(MColor.sub(night))
+                        Text(ble.phase.rawValue)
+                            .font(.system(size: 12)).foregroundColor(MColor.sub(night).opacity(0.8))
+                    }
+                }
+                .padding(.top, 12)
+
+                HStack {
+                    Text(state.pkeEngine.stateText)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Color(hex: 0x37D67A).opacity(0.14)))
+                        .foregroundColor(Color(hex: 0x9EE8BC))
+                    Spacer()
+                }
+                .padding(.top, 12)
+            }
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private var sliders: some View {
+        MCard(night: night, padding: 18) {
+            VStack(spacing: 18) {
+                sliderRow(title: "靠近到这个距离 → 解锁",
+                          value: Binding(get: { state.unlockMeters },
+                                         set: { v in state.setThresholds(unlock: v, lock: state.lockMeters) }),
+                          range: 1...10, unit: "m")
+                sliderRow(title: "离开超过这个距离 → 上锁",
+                          value: Binding(get: { state.lockMeters },
+                                         set: { v in state.setThresholds(unlock: state.unlockMeters, lock: v) }),
+                          range: 6...30, unit: "m")
+            }
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, unit: String) -> some View {
+        VStack(spacing: 9) {
+            HStack {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(MColor.text(night).opacity(0.85))
+                Spacer()
+                Text("\(Int(value.wrappedValue)) \(unit)")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(MColor.text(night))
+            }
+            Slider(value: value, in: range, step: 1)
+                .tint(MColor.blue)
+        }
+    }
+
+    private var rows: some View {
+        MCard(night: night, padding: 0) {
+            VStack(spacing: 0) {
+                row("后台监听", ble.phase == .ready ? "已开启" : "未连接", good: ble.phase == .ready)
+                Divider().background(MColor.line(night))
+                row("只在车旁生效（避免误触）", "是", good: true)
+                Divider().background(MColor.line(night))
+                HStack {
+                    Text("靠近解锁 / 远离上锁")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundColor(MColor.text(night))
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { state.pkeEnabled },
+                        set: { on in
+                            state.setPke(on)
+                            if on { ble.connectBest() } else { ble.setPKE(false, unlockRssi: -65, lockRssi: -80) }
+                        }))
+                        .labelsHidden()
+                        .tint(MColor.blue)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 14)
+            }
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private func row(_ title: String, _ value: String, good: Bool) -> some View {
+        HStack {
+            Text(title).font(.system(size: 14.5, weight: .medium))
+                .foregroundColor(MColor.text(night))
+            Spacer()
+            Text(value).font(.system(size: 13))
+                .foregroundColor(good ? Color(hex: 0x37D67A) : MColor.sub(night))
+        }
+        .padding(.horizontal, 18).padding(.vertical, 14)
+    }
+
+    private var hint: some View {
+        Text("App 在后台读取蓝牙信号强度：靠近 \(Int(state.unlockMeters)) 米内自动解锁，离开 \(Int(state.lockMeters)) 米自动上锁。信号弱于 -92 dBm 时暂停判断，避免地库、隔墙误触发。")
+            .font(.system(size: 11.5))
+            .lineSpacing(3)
+            .multilineTextAlignment(.center)
+            .foregroundColor(MColor.sub(night).opacity(0.85))
+            .padding(.horizontal, 34)
+            .padding(.top, 4)
+    }
+}

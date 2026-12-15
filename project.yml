@@ -1,0 +1,39 @@
+name: MKEY
+options:
+  bundleIdPrefix: com.mkey
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  MKEY:
+    type: application
+    platform: iOS
+    sources:
+      - path: MKEY
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mkey.carkey
+        PRODUCT_NAME: MKEY
+        INFOPLIST_FILE: MKEY/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_BITCODE: NO
+        SWIFT_EMIT_LOC_STRINGS: NO
+schemes:
+  MKEY:
+    build:
+      targets:
+        MKEY: all
+    run:
+      config: Debug
+    archive:
+      config: Release

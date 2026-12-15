@@ -1,0 +1,43 @@
+name: Build unsigned ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no signing)
+        run: |
+          xcodebuild build \
+            -project MKEY.xcodeproj \
+            -scheme MKEY \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          ls build/Build/Products/Release-iphoneos/
+
+      - name: Package ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MKEY.app Payload/
+          zip -qr MKEY-unsigned.ipa Payload
+          ls -lh MKEY-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKEY-unsigned-ipa
+          path: MKEY-unsigned.ipa
