@@ -64,16 +64,25 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private struct Resp: Decodable {
+        struct Current: Decodable {
+            let temperature_2m: Double?
+            let weather_code: Int?
+            let is_day: Int?
+        }
+        let current: Current?
+    }
+
     private func fetch(_ c: CLLocationCoordinate2D) {
         let url = "https://api.open-meteo.com/v1/forecast?latitude=\(c.latitude)&longitude=\(c.longitude)&current=temperature_2m,weather_code,is_day&timezone=auto"
         guard let u = URL(string: url) else { return }
         URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
             guard let self, let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let cur = obj["current"] as? [String: Any] else { return }
-            let code = (cur["weather_code"] as? Int) ?? 0
-            let isDay = ((cur["is_day"] as? Int) ?? 1) == 1
-            let temp = Int(((cur["temperature_2m"] as? Double) ?? 0).rounded())
+                  let resp = try? JSONDecoder().decode(Resp.self, from: data),
+                  let cur = resp.current else { return }
+            let code = cur.weather_code ?? 0
+            let isDay = (cur.is_day ?? 1) == 1
+            let temp = Int((cur.temperature_2m ?? 0).rounded())
             let now = WeatherNow(kind: Self.kind(code), isDay: isDay, temp: temp, text: Self.text(code))
             DispatchQueue.main.async { self.onUpdate?(now) }
         }.resume()
