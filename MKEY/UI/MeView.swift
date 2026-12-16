@@ -7,6 +7,7 @@ struct MeView: View {
     @State private var showPke = false
     @State private var showAbout = false
     @State private var showQuit = false
+    @State private var showTire = false
 
     private var night: Bool { state.isNight }
 
@@ -77,6 +78,10 @@ struct MeView: View {
                                 showPke = true
                             }
                             divider
+                            linkRow("胎压记录", "\(state.tireSummary) kPa") {
+                                showTire = true
+                            }
+                            divider
                             linkRow("界面主题", themeLabel) {
                                 state.setTheme(nextTheme)
                                 state.refreshWeather()
@@ -122,6 +127,11 @@ struct MeView: View {
             }
         }
         .sheet(isPresented: $showPke) { PkeView() }
+        .sheet(isPresented: $showTire) {
+            TireEditView()
+                .environmentObject(state)
+                .environmentObject(ble)
+        }
         .alert("退出 M KEY？", isPresented: $showQuit) {
             Button("取消", role: .cancel) { }
             Button("退出", role: .destructive) {
