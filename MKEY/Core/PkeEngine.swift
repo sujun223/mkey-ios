@@ -82,6 +82,11 @@ final class PkeEngine: ObservableObject {
                 stateText = "距离 \(meters) m"
                 return
             }
+            // 刚连上 6 秒内不判上锁：重连瞬间 RSSI 往往很差，容易在"人刚靠近"时误锁
+            guard Date().timeIntervalSince(linkStartAt) > 6 else {
+                stateText = "刚连上，等信号稳住"
+                return
+            }
             // 5 分钟内不重复发锁车
             guard Date().timeIntervalSince(lastLockAt) > 300 else {
                 stateText = "已上锁"
