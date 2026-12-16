@@ -16,6 +16,7 @@ struct PkeView: View {
                 VStack(spacing: 14) {
                     nav
                     signalCard
+                    calibrateCard
                     sliders
                     geoCard
                     rows
@@ -97,6 +98,68 @@ struct PkeView: View {
             }
         }
         .padding(.horizontal, 22)
+    }
+
+    // MARK: - 现场校准
+
+    private var calibrateCard: some View {
+        MCard(night: night, padding: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("现场校准")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(MColor.text(night))
+                Text("站到你想解锁的位置点第一个，再走到想上锁的位置点第二个。比拖米数准，模块信号偏弱也能用。")
+                    .font(.system(size: 11))
+                    .lineSpacing(2)
+                    .foregroundColor(MColor.sub(night).opacity(0.9))
+
+                HStack(spacing: 10) {
+                    caliButton("这里解锁", "\(state.unlockThreshold) dBm") {
+                        state.calibrateUnlock()
+                        ble.pushModulePKE()
+                    }
+                    caliButton("这里上锁", "\(state.lockThreshold) dBm") {
+                        state.calibrateLock()
+                        ble.pushModulePKE()
+                    }
+                }
+
+                HStack {
+                    Text(state.calibrateNote.isEmpty
+                         ? (state.calibrated ? "正在按校准值判断" : "还没校准，先按距离估算")
+                         : state.calibrateNote)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(MColor.sub(night))
+                    Spacer()
+                    if state.calibrated {
+                        Button("恢复按距离") {
+                            state.clearCalibration()
+                            ble.pushModulePKE()
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(MColor.blue)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private func caliButton(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(MColor.text(night))
+                Text(value).font(.system(size: 9.5))
+                    .foregroundColor(MColor.sub(night))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 10)
+                .fill(MColor.blue.opacity(0.16)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MColor.blue.opacity(0.35), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, unit: String) -> some View {
@@ -192,6 +255,24 @@ struct PkeView: View {
                         .tint(MColor.blue)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
+                Divider().background(MColor.line(night))
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("走远断开蓝牙就上锁")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundColor(MColor.text(night))
+                        Text("断开超过 12 秒判定离开，重连瞬间补发锁车")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(MColor.sub(night))
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { state.lockOnDisconnect },
+                        set: { on in state.setLockOnDisconnect(on) }))
+                        .labelsHidden()
+                        .tint(MColor.blue)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 14)
             }
         }
         .padding(.horizontal, 22)
@@ -209,7 +290,7 @@ struct PkeView: View {
     }
 
     private var hint: some View {
-        Text("App 在后台读取蓝牙信号强度：靠近 \(Int(state.unlockMeters)) 米内自动解锁，离开 \(Int(state.lockMeters)) 米自动上锁。信号弱于 -92 dBm 时暂停判断，避免地库、隔墙误触发。")
+        Text("信号强于 \(state.unlockThreshold) dBm 解锁，弱于 \(state.lockThreshold) dBm 上锁；相对靠近时最强的那格掉了 8 dB 也算走远。上锁阈值会自动比解锁低 6 dB，避免两条线贴在一起锁不上。")
             .font(.system(size: 11.5))
             .lineSpacing(3)
             .multilineTextAlignment(.center)
