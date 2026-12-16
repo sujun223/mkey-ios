@@ -382,7 +382,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
 
     // MARK: - 日志
 
-    private func log(_ s: String) {
+    func log(_ s: String) {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
         let line = "\(f.string(from: Date()))  \(s)"
@@ -580,6 +580,9 @@ extension BLEKeyManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         rssi = RSSI.intValue
         state?.pkeEngine.update(rssi: rssi)
+        if readCount % 5 == 0, let e = state?.pkeEngine {
+            log("PKE \(rssi) dBm / \(String(format: "%.1f", e.meters)) m / \(e.stateText)")
+        }
         // 每 6 拍（约 6 秒）发一次保活帧：既满足模块 12 秒空闲上限，
         // 又制造一次 BLE 回包把后台的 App 叫醒，让信号链继续跑
         readCount += 1
