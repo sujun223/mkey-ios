@@ -20,6 +20,8 @@ struct MKEYApp: App {
                 .onAppear {
                     ble.bind(state: state)
                     state.pkeEngine.onAction = { cmd in
+                        let m = String(format: "%.1f", state.pkeEngine.meters)
+                        ble.log("判定 \(cmd.title)：\(m) m / \(ble.rssi) dBm")
                         ble.send(cmd)
                     }
                     ble.start()
