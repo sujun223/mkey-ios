@@ -425,7 +425,7 @@ struct CarView: View {
                     set: { on in
                         state.setPke(on)
                         if on { ble.connectBest() }
-                        else { ble.setPKE(false, unlockRssi: -65, lockRssi: -80) }
+                        else { ble.setPKE(false, unlockRssi: PkeEngine.rssi(forMeters: state.unlockMeters), lockRssi: PkeEngine.rssi(forMeters: state.lockMeters)) }
                     }))
                     .labelsHidden()
                     .tint(MColor.blue)
