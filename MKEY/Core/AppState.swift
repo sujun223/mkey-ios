@@ -4,16 +4,17 @@ import Combine
 struct CarPaint: Identifiable, Hashable {
     let id: Int
     let name: String
-    let image: String        // Assets 里的车模名
+    let image: String        // Assets 里的侧视车模名
+    let topImage: String     // Assets 里的俯视车模名（跟着同一个颜色走）
     let swatch: Color
 
     static let all: [CarPaint] = [
-        CarPaint(id: 0, name: "天际蓝", image: "car_blue", swatch: Color(hex: 0x1E56B0)),
-        CarPaint(id: 1, name: "布鲁克林灰", image: "car_gray", swatch: Color(hex: 0x7E848C)),
-        CarPaint(id: 2, name: "宝石黑", image: "car_black", swatch: Color(hex: 0x12151A)),
-        CarPaint(id: 3, name: "炭黑", image: "car_carbon", swatch: Color(hex: 0x2C3138)),
-        CarPaint(id: 4, name: "墨尔本红", image: "car_red", swatch: Color(hex: 0x8E1526)),
-        CarPaint(id: 5, name: "雪山白", image: "car_white", swatch: Color(hex: 0xE7EBF0))
+        CarPaint(id: 0, name: "天际蓝", image: "car_blue", topImage: "car_top_blue", swatch: Color(hex: 0x1E56B0)),
+        CarPaint(id: 1, name: "布鲁克林灰", image: "car_gray", topImage: "car_top_gray", swatch: Color(hex: 0x7E848C)),
+        CarPaint(id: 2, name: "宝石黑", image: "car_black", topImage: "car_top_black", swatch: Color(hex: 0x12151A)),
+        CarPaint(id: 3, name: "炭黑", image: "car_carbon", topImage: "car_top_carbon", swatch: Color(hex: 0x2C3138)),
+        CarPaint(id: 4, name: "墨尔本红", image: "car_red", topImage: "car_top_red", swatch: Color(hex: 0x8E1526)),
+        CarPaint(id: 5, name: "雪山白", image: "car_white", topImage: "car_top_white", swatch: Color(hex: 0xE7EBF0))
     ]
 }
 
@@ -47,6 +48,13 @@ final class AppState: ObservableObject {
     @AppStorage("geoPaused") var geoPaused: Bool = false
     /// 外观：auto / day / night
     @AppStorage("themeMode") var themeMode: String = "auto"
+
+    /// 四轮胎压：目前没有读取通道，用「最近一次手动记录」的值
+    @AppStorage("tireFL") var tireFL: Int = 238
+    @AppStorage("tireFR") var tireFR: Int = 241
+    @AppStorage("tireRL") var tireRL: Int = 246
+    @AppStorage("tireRR") var tireRR: Int = 244
+    @AppStorage("tireStamp") var tireStamp: String = "手动记录"
 
     /// 天气（clear / cloudy / rain / snow），以及白天黑夜
     @Published var weatherKind: String = "clear"
@@ -160,6 +168,22 @@ final class AppState: ObservableObject {
         unlockMeters = unlock
         lockMeters = max(lock, unlock + 2)
         syncSettings()
+    }
+
+    /// 保存四轮胎压记录（俯视图和「我的」页都用这份）
+    func saveTires(_ fl: Int, _ fr: Int, _ rl: Int, _ rr: Int) {
+        tireFL = min(max(fl, 0), 500)
+        tireFR = min(max(fr, 0), 500)
+        tireRL = min(max(rl, 0), 500)
+        tireRR = min(max(rr, 0), 500)
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        tireStamp = "手动记录 \(f.string(from: Date()))"
+        objectWillChange.send()
+    }
+
+    var tireSummary: String {
+        "\(tireFL) / \(tireFR) / \(tireRL) / \(tireRR)"
     }
 }
 
