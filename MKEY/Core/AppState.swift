@@ -101,11 +101,18 @@ final class AppState: ObservableObject {
     }
 
     /// 车模背景：白天 / 晚上的实拍车库
-    var bgName: String { isNight ? "garage_dark" : "garage_light" }
+    /// 车模背景：晴 / 阴 / 雨 × 白天 / 夜里，共五张户外实拍
+    var bgName: String {
+        switch weatherEffect {
+        case "rain":            return isNight ? "bg_night_rain" : "bg_day_rain"
+        case "snow", "cloudy":  return isNight ? "bg_night_clear" : "bg_day_cloudy"
+        default:                return isNight ? "bg_night_clear" : "bg_day_clear"
+        }
+    }
 
-    /// 背景上叠的天气效果：clear / cloudy / rain / snow
+    /// 背景上叠的动态效果：clear / cloudy / rain / snow
     var weatherEffect: String {
-        if weatherText.isEmpty { return isNight ? "clear" : "cloudy" }
+        if weatherText.isEmpty { return "clear" }
         return weatherKind
     }
 
