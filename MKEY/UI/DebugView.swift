@@ -37,6 +37,46 @@ struct DebugView: View {
 
                 List {
                     Section {
+                        if ble.phase == .ready {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(ble.connectedName.isEmpty ? "钥匙模块" : ble.connectedName)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(MColor.blue)
+                                    Text("已连接 · 模块连着时不广播，附近列表里看不到是正常的")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Button("断开") { ble.disconnect() }
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .listRowBackground(MColor.card(night))
+                        } else {
+                            Button {
+                                ble.connectKnown()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("连接上次的钥匙模块")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(MColor.text(night))
+                                        Text("不用等扫描，直接走系统缓存重连")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.clockwise")
+                                        .foregroundColor(MColor.blue)
+                                }
+                            }
+                            .listRowBackground(MColor.card(night))
+                        }
+                    } header: {
+                        Text("当前链路").foregroundColor(MColor.sub(night))
+                    }
+
+                    Section {
                         if ble.devices.isEmpty {
                             Text("还没扫到设备。车通电、离车近一点，手机蓝牙打开。")
                                 .font(.system(size: 13))
