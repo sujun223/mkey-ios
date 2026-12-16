@@ -451,6 +451,7 @@ extension BLEKeyManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         log("已连接，读服务")
+        state?.pkeEngine.linkReset()
         connectingSince = nil
         peripheral.discoverServices([Self.serviceUUID])
     }
@@ -466,6 +467,8 @@ extension BLEKeyManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager,
                         didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         log("断开：\(error?.localizedDescription ?? "正常断开")")
+        // 断开就清空判定窗口：重连后从头攒样本，别让断链前的弱信号留下来坑人
+        state?.pkeEngine.linkReset()
         phase = .idle
         handshaked = false
         randkey = ""
