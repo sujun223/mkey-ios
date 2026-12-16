@@ -4,6 +4,9 @@ struct MeView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var ble: BLEKeyManager
 
+    @State private var showPke = false
+    @State private var showAbout = false
+
     private var night: Bool { state.isNight }
 
     var body: some View {
@@ -31,7 +34,7 @@ struct MeView: View {
                         .font(.system(size: 12.5))
                         .foregroundColor(MColor.sub(night))
 
-                    MCard(night: night) {
+                    Button { state.tab = 2 } label: {
                         HStack(spacing: 12) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 12).fill(MColor.blue.opacity(0.18)).frame(width: 44, height: 44)
@@ -45,21 +48,39 @@ struct MeView: View {
                                     .foregroundColor(MColor.sub(night))
                             }
                             Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(MColor.sub(night).opacity(0.5))
                         }
+                        .padding(15)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(MColor.card(night))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(MColor.line(night), lineWidth: 1)))
                     }
+                    .buttonStyle(.plain)
 
                     MCard(night: night, padding: 0) {
                         VStack(spacing: 0) {
-                            row("设备列表", "\(ble.devices.filter { $0.isKeyModule }.count) 台")
+                            linkRow("蓝牙设备列表", "\(ble.devices.filter { $0.isKeyModule }.count) 台") {
+                                state.tab = 2
+                            }
                             divider
-                            row("靠近解锁 / 远离上锁", state.pkeEnabled ? "已开启" : "已关闭",
-                                good: state.pkeEnabled)
+                            linkRow("后台监听（PKE 链路）",
+                                    ble.phase == .ready ? "运行中" : "未连接",
+                                    good: ble.phase == .ready) {
+                                state.tab = 2
+                            }
+                            divider
+                            linkRow("靠近解锁 / 远离上锁",
+                                    state.pkeEnabled ? "已开启" : "已关闭",
+                                    good: state.pkeEnabled) {
+                                showPke = true
+                            }
                             divider
                             row("界面主题", "跟随时间")
                             divider
                             row("当前外观", state.themeName)
                             divider
-                            row("关于 M KEY", "1.0.0")
+                            linkRow("关于 M KEY", "1.0.0") { showAbout = true }
                         }
                     }
 
@@ -76,6 +97,12 @@ struct MeView: View {
                 .padding(.bottom, 30)
             }
         }
+        .sheet(isPresented: $showPke) { PkeView() }
+        .alert("M KEY 1.0.0", isPresented: $showAbout) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text("自己写的控车 App：直连车上 PhoneAsKey 模块（6E400001）。\n底盘 G28 · 325Li M 运动套装。")
+        }
     }
 
     private var divider: some View { Divider().background(MColor.line(night)) }
@@ -87,10 +114,26 @@ struct MeView: View {
             Spacer()
             Text(value).font(.system(size: 13))
                 .foregroundColor(good ? Color(hex: 0x37D67A) : MColor.sub(night))
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(MColor.sub(night).opacity(0.5))
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
+    }
+
+    private func linkRow(_ title: String, _ value: String, good: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.system(size: 14.5, weight: .medium))
+                    .foregroundColor(MColor.text(night))
+                Spacer()
+                Text(value).font(.system(size: 13))
+                    .foregroundColor(good ? Color(hex: 0x37D67A) : MColor.sub(night))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(MColor.sub(night).opacity(0.5))
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
