@@ -103,16 +103,9 @@ struct CarView: View {
             // 车图内容底部对齐接地面：把底部透明留白补回来，车就不会飘
             let carTop = Self.groundY - carH * (1 - Self.carPadRatio)
             ZStack(alignment: .topLeading) {
-                // 背景照片：降饱和 + 主题蒙版 + 上下羽化，让它像“环境”，不像监控画面
-                Image(state.bgName)
-                    .resizable()
-                    .scaledToFill()
+                // 全虚拟天空：渐变天幕 + 日月光晕 + 飘云 + 虚拟地面，跟天气和昼夜切换
+                VirtualSky(effect: state.weatherEffect, night: night)
                     .frame(width: w, height: Self.heroH)
-                    .blur(radius: night ? 2.2 : 1.8)
-                    .clipped()
-                    .saturation(night ? 0.55 : 0.45)
-                    .contrast(night ? 0.96 : 0.90)
-                    .overlay(bgTint)
                     .mask(bgFeather)
 
                 weatherAnimation
@@ -156,23 +149,12 @@ struct CarView: View {
         .padding(.top, 6)
     }
 
-    /// 照片上叠的主题色：深色压暗压蓝，浅色提亮并往页面底色靠
-    private var bgTint: some View {
-        ZStack {
-            (night ? Color(hex: 0x070A0E) : Color(hex: 0xF3F7FC))
-                .opacity(night ? 0.32 : 0.28)
-            RadialGradient(colors: [.clear, Color(hex: night ? 0x04060A : 0xE2EAF4).opacity(night ? 0.9 : 0.85)],
-                           center: .center, startRadius: 40, endRadius: 270)
-        }
-        .allowsHitTesting(false)
-    }
-
-    /// 上下羽化，让照片自然过渡进页面底色，不再是硬邦邦的一条横幅
+    /// 上下羽化，让天空自然过渡进页面底色，不再是硬邦邦的一条横幅
     private var bgFeather: LinearGradient {
         LinearGradient(stops: [
             .init(color: .clear, location: 0.00),
-            .init(color: .black, location: 0.16),
-            .init(color: .black, location: 0.90),
+            .init(color: .black, location: 0.12),
+            .init(color: .black, location: 0.92),
             .init(color: .clear, location: 1.00)
         ], startPoint: .top, endPoint: .bottom)
     }
