@@ -6,6 +6,7 @@ struct MeView: View {
 
     @State private var showPke = false
     @State private var showAbout = false
+    @State private var showQuit = false
 
     private var night: Bool { state.isNight }
 
@@ -92,12 +93,40 @@ struct MeView: View {
                             .foregroundColor(MColor.sub(night).opacity(0.8))
                     }
                     .padding(.top, 6)
+
+                    Button { showQuit = true } label: {
+                        HStack {
+                            Text("退出 M KEY")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE4002B))
+                            Spacer()
+                            Image(systemName: "power")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE4002B).opacity(0.8))
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 14)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(MColor.card(night))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(MColor.line(night), lineWidth: 1)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
                 }
                 .padding(.horizontal, 22)
                 .padding(.bottom, 30)
             }
         }
         .sheet(isPresented: $showPke) { PkeView() }
+        .alert("退出 M KEY？", isPresented: $showQuit) {
+            Button("取消", role: .cancel) { }
+            Button("退出", role: .destructive) {
+                KeepAlive.shared.stop()
+                ble.disconnect()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exit(0) }
+            }
+        } message: {
+            Text("退出后靠近解锁会停止，需要重新打开 App 才能恢复。")
+        }
         .alert("M KEY 1.0.0", isPresented: $showAbout) {
             Button("好", role: .cancel) { }
         } message: {
