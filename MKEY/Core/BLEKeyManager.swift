@@ -5,6 +5,7 @@ import CoreBluetooth
 /// - 只认名字：F 开头 12 位十六进制，或 PhoneAsKey_xxxx
 /// - 固定 GATT：6E400001 / 6E400002(写) / 6E400003(通知)
 /// - 连上立刻握手拿随机码，模块对未握手的链路只容忍约 5.6 秒
+/// - 模块连上就不再广播，所以「列表里看不到」是正常的；重连一律走系统缓存 UUID
 final class BLEKeyManager: NSObject, ObservableObject {
 
     // MARK: - 状态
@@ -20,6 +21,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var devices: [FoundDevice] = []
     @Published private(set) var connectedName: String = ""
+    @Published private(set) var connectedUUID: UUID?
     @Published private(set) var randkey: String = ""
     @Published private(set) var rssi: Int = -99
     @Published private(set) var lastReply: String = ""
@@ -36,6 +38,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     static let writeUUID   = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     static let notifyUUID  = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
 
+    private let lastUUIDKey = "mkey.lastKeyUUID"
+
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
@@ -46,7 +50,15 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var isWriting = false
     private var rssiTimer: Timer?
     private var scanTimer: Timer?
+    private var handshakeTimer: Timer?
+    private var watchdog: Timer?
+    private var reconnectTimer: Timer?
     private var handshaked = false
+    /// 自动重连（靠近解锁开着，或用户手动点过连接）
+    private var autoReconnect = false
+    /// 等连上就要发的指令（用户先点解锁、再等链路）
+    private var pendingCommand: CarCommand?
+    private var connectingSince: Date?
 
     private weak var state: AppState?
 
@@ -71,6 +83,11 @@ final class BLEKeyManager: NSObject, ObservableObject {
             log("蓝牙不可用：\(central.state.rawValue)")
             return
         }
+        // 已连着就别扫了
+        if phase == .ready || phase == .connecting {
+            log("已经连着模块，不用扫")
+            return
+        }
         devices.removeAll()
         phase = .scanning
         central.scanForPeripherals(withServices: nil,
@@ -78,6 +95,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
         scanTimer?.invalidate()
         scanTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
             self?.stopScan()
+            // 扫不到广播就回头试系统缓存里的老设备
+            if self?.phase != .ready { self?.connectKnown() }
         }
         log("开始扫描")
     }
@@ -91,46 +110,76 @@ final class BLEKeyManager: NSObject, ObservableObject {
     // MARK: - 连接
 
     func connect(_ device: FoundDevice) {
-        guard let p = (central.retrievePeripherals(withIdentifiers: [device.id]).first) else {
-            log("找不到该设备，重新扫描")
+        autoReconnect = true
+        if let p = central.retrievePeripherals(withIdentifiers: [device.id]).first {
+            connect(peripheral: p)
+        } else {
+            log("系统里没有这个设备，重新扫")
             startScan()
-            return
         }
-        connect(peripheral: p)
     }
 
     func connect(peripheral p: CBPeripheral) {
         stopScan()
-        if let old = peripheral, old.state != .disconnected {
+        if let old = peripheral, old.identifier != p.identifier, old.state != .disconnected {
             central.cancelPeripheralConnection(old)
         }
         peripheral = p
+        connectedUUID = p.identifier
+        UserDefaults.standard.set(p.identifier.uuidString, forKey: lastUUIDKey)
         p.delegate = self
         connectedName = p.name ?? "(无名)"
         phase = .connecting
+        connectingSince = Date()
         handshaked = false
         randkey = ""
         rxBuffer = ""
+        isWriting = false
+        writeQueue.removeAll()
         log("连接 \(connectedName)")
         central.connect(p, options: nil)
+        // 连接超时兜底：8 秒没连上就断开重来
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.phase == .connecting else { return }
+            self.log("连接超时，重试")
+            if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
+            self.scheduleReconnect(after: 1)
+        }
     }
 
-    /// 已知模块（按名字尾巴找历史设备 / 直接扫）
-    func connectBest(preferSuffix: String? = nil) {
-        if let p = peripheral, p.state == .connected, handshaked { return }
-        // 先试系统里已配对/已知的设备
-        let known = central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID])
-        if let target = known.first(where: { isKeyName($0.name) }) {
-            log("系统里已有连接：\(target.name ?? "")")
-            connect(peripheral: target)
+    /// 用系统缓存的 UUID 直连（模块不广播也能连）
+    func connectKnown() {
+        guard central.state == .poweredOn else { return }
+        if phase == .ready || phase == .connecting { return }
+        var uuid: UUID?
+        if let s = UserDefaults.standard.string(forKey: lastUUIDKey) { uuid = UUID(uuidString: s) }
+        if uuid == nil {
+            // 系统里可能还有已配对的钥匙模块
+            let known = central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID])
+            if let target = known.first(where: { isKeyName($0.name) }) { uuid = target.identifier }
+        }
+        guard let id = uuid,
+              let p = central.retrievePeripherals(withIdentifiers: [id]).first else {
+            log("没有历史模块记录，需要扫描")
             return
         }
-        startScan(duration: 10)
+        autoReconnect = true
+        connect(peripheral: p)
+    }
+
+    /// 兼容旧调用
+    func connectBest(preferSuffix: String? = nil) {
         _ = preferSuffix
+        connectKnown()
     }
 
     func disconnect() {
+        autoReconnect = false
+        pendingCommand = nil
+        reconnectTimer?.invalidate()
         stopRssiWatch()
+        handshakeTimer?.invalidate()
+        watchdog?.invalidate()
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         phase = .idle
         handshaked = false
@@ -146,16 +195,33 @@ final class BLEKeyManager: NSObject, ObservableObject {
         let frame = KD.resetFrame(password: pwd)
         log("握手（密码 \(pwd)）→ \(KD.bytesToHex(frame))")
         write(frame)
-        // 等随机码
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+        // 等随机码；1.2 秒没回就再发一次
+        handshakeTimer?.invalidate()
+        handshakeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
             guard let self else { return }
             if self.randkey.isEmpty {
-                self.log("模块没回随机码，重发一次握手")
+                self.log("模块没回随机码，重发握手")
                 self.write(KD.resetFrame(password: pwd))
+                self.handshakeTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
+                    guard let self, self.randkey.isEmpty else { return }
+                    self.log("握手无响应，重连一次")
+                    if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
+                }
             } else {
-                self.handshaked = true
-                self.phase = .ready
-                self.startRssiWatch()
+                self.markReady()
+            }
+        }
+    }
+
+    private func markReady() {
+        handshaked = true
+        phase = .ready
+        startRssiWatch()
+        // 有排队等着的指令，立刻发
+        if let cmd = pendingCommand {
+            pendingCommand = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.send(cmd)
             }
         }
     }
@@ -163,23 +229,50 @@ final class BLEKeyManager: NSObject, ObservableObject {
     // MARK: - 发指令
 
     func send(_ command: CarCommand, completion: ((Bool) -> Void)? = nil) {
-        guard phase == .ready else {
-            log("未连接，先连车")
+        if phase != .ready || !handshaked {
+            log("链路没就绪，先连上再发 \(command.title)")
+            pendingCommand = command
+            autoReconnect = true
+            if phase != .connecting { connectKnown() }
             completion?(false)
             return
         }
         refreshRandkeyIfNeeded { [weak self] ok in
-            guard let self, ok else { completion?(false); return }
+            guard let self else { return }
+            guard ok else {
+                self.log("拿不到随机码，\(command.title) 没发出去")
+                completion?(false)
+                return
+            }
             let frame = KD.commandFrame(randkey: self.randkey, sub: command.sub)
             self.log("下发 \(command.title) → \(KD.bytesToHex(frame))")
             self.write(frame)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { completion?(true) }
+            self.armWatchdog(command)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { completion?(true) }
         }
     }
 
-    /// PKE 开关（原厂私有 ASCII 帧，先按小程序能通的那套发）
+    /// 指令发出后 3 秒没有任何回包 → 认为链路卡住，清队列并重连
+    private func armWatchdog(_ command: CarCommand) {
+        watchdog?.invalidate()
+        let before = lastReply
+        watchdog = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            if self.lastReply == before {
+                self.log("\(command.title) 无回包，清队列重连")
+                self.isWriting = false
+                self.writeQueue.removeAll()
+                if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
+            }
+        }
+    }
+
+    /// PKE 开关（原厂私有 ASCII 帧）
     func setPKE(_ on: Bool, unlockRssi: Int, lockRssi: Int) {
-        guard phase == .ready else { return }
+        guard phase == .ready else {
+            log("没连上，PKE 设置没发")
+            return
+        }
         let f1 = KD.pkeEnableFrame(on)
         let f2 = KD.pkeSetFrame(enable: on, unlockRssi: unlockRssi, lockRssi: lockRssi)
         log("PKE \(on ? "开" : "关")，阈值 \(unlockRssi)/\(lockRssi)")
@@ -194,14 +287,26 @@ final class BLEKeyManager: NSObject, ObservableObject {
     }
 
     private func refreshRandkeyIfNeeded(_ done: @escaping (Bool) -> Void) {
-        if !randkey.isEmpty, Date().timeIntervalSince(randkeyTime) < 1.5 {
+        if !randkey.isEmpty, Date().timeIntervalSince(randkeyTime) < 1.2 {
             done(true); return
         }
         let pwd = KD.password(forName: peripheral?.name ?? connectedName)
         write(KD.resetFrame(password: pwd))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
             guard let self else { return }
             done(!self.randkey.isEmpty)
+        }
+    }
+
+    // MARK: - 重连
+
+    private func scheduleReconnect(after delay: TimeInterval = 2) {
+        reconnectTimer?.invalidate()
+        reconnectTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.reconnectTimer = nil
+            guard self.phase != .ready, self.phase != .connecting else { return }
+            self.connectKnown()
         }
     }
 
@@ -224,7 +329,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
 
     private func write(_ bytes: [UInt8]) {
         writeQueue.append { [weak self] in
-            guard let self, let p = self.peripheral, let c = self.writeChar else { return }
+            guard let self, let p = self.peripheral, let c = self.writeChar, p.state == .connected else { return }
             let data = Data(bytes)
             let type: CBCharacteristicWriteType = c.properties.contains(.write) ? .withResponse : .withoutResponse
             p.writeValue(data, for: c, type: type)
@@ -237,8 +342,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
         guard !isWriting, !writeQueue.isEmpty else { return }
         let job = writeQueue.removeFirst()
         job()
-        // 写入完成回调里会解除 isWriting；给个兜底避免队列卡死
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        // 兜底：写入回调没来也要继续走
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self else { return }
             if self.isWriting {
                 self.isWriting = false
@@ -277,9 +382,8 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         switch central.state {
         case .poweredOn:
             log("蓝牙就绪")
-            if state?.pkeEnabled == true {
-                connectBest()
-            }
+            if state?.pkeEnabled == true { autoReconnect = true }
+            if autoReconnect { connectKnown() }
         case .poweredOff:
             log("蓝牙已关闭")
             phase = .idle
@@ -299,18 +403,27 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         let isKey = isKeyName(name) || isKeyName(peripheral.name)
 
         if let idx = devices.firstIndex(where: { $0.id == peripheral.identifier }) {
-            devices[idx] = FoundDevice(id: peripheral.identifier, name: name.isEmpty ? devices[idx].name : name,
-                                       rssi: RSSI.intValue, isKeyModule: devices[idx].isKeyModule || isKey)
+            devices[idx] = FoundDevice(id: peripheral.identifier,
+                                       name: name.isEmpty ? devices[idx].name : name,
+                                       rssi: RSSI.intValue,
+                                       isKeyModule: devices[idx].isKeyModule || isKey)
         } else {
             devices.append(FoundDevice(id: peripheral.identifier,
                                        name: name.isEmpty ? "(无名) \(peripheral.identifier.uuidString.suffix(6))" : name,
                                        rssi: RSSI.intValue, isKeyModule: isKey))
         }
         devices.sort { ($0.isKeyModule ? 1 : 0, $0.rssi) > ($1.isKeyModule ? 1 : 0, $1.rssi) }
+
+        // 扫到钥匙模块就自动连（靠近解锁 / 用户点过解锁）
+        if isKey, autoReconnect, phase != .ready, phase != .connecting, RSSI.intValue > -95 {
+            log("扫到 \(name)，自动连接")
+            connect(peripheral: peripheral)
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         log("已连接，读服务")
+        connectingSince = nil
         peripheral.discoverServices([Self.serviceUUID])
     }
 
@@ -318,6 +431,8 @@ extension BLEKeyManager: CBCentralManagerDelegate {
                         didFailToConnect peripheral: CBPeripheral, error: Error?) {
         log("连接失败：\(error?.localizedDescription ?? "未知")")
         phase = .failed
+        connectingSince = nil
+        if autoReconnect { scheduleReconnect(after: 2) }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -326,13 +441,14 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         phase = .idle
         handshaked = false
         randkey = ""
+        connectingSince = nil
+        isWriting = false
+        writeQueue.removeAll()
         stopRssiWatch()
-        // 靠近解锁在跑时自动重连
-        if state?.pkeEnabled == true {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.connectBest()
-            }
-        }
+        handshakeTimer?.invalidate()
+        watchdog?.invalidate()
+        if state?.pkeEnabled == true { autoReconnect = true }
+        if autoReconnect { scheduleReconnect(after: 1.5) }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -340,8 +456,7 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         if let list = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
            let p = list.first {
             log("系统恢复后台连接")
-            peripheral = p
-            p.delegate = self
+            autoReconnect = true
             connect(peripheral: p)
         }
     }
@@ -401,10 +516,8 @@ extension BLEKeyManager: CBPeripheralDelegate {
             if let rk = reply.randkey {
                 randkey = rk
                 randkeyTime = Date()
-                handshaked = true
-                phase = .ready
+                if !handshaked { markReady() } else { startRssiWatch() }
                 log("拿到随机码 \(rk)")
-                startRssiWatch()
             } else {
                 log("回包 cmd=\(reply.cmd) trcd=\(reply.trcd) msg=\(reply.msg)")
             }
