@@ -61,6 +61,11 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var queuedAfterRandkey: CarCommand?
     private var queuedCompletion: ((Bool) -> Void)?
     private var connectingSince: Date?
+    /// 断链判定"走远了"，重连后要补发一次上锁
+    private var lockOnReconnect = false
+    private var lockPendingAt: Date?
+    /// 断开代数：短暂抖动重连成功就把计时器作废
+    private var disconnectGen = 0
 
     private weak var state: AppState?
 
@@ -222,6 +227,29 @@ final class BLEKeyManager: NSObject, ObservableObject {
         // 握手完成就把模块侧 PKE 打开：模块自己按 RSSI 判距开锁/落锁，
         // App 不用一直算，后台被挂起一秒也不影响模块自己的判断
         pushModulePKE()
+
+        // 上次是"断开超过 12 秒"判定走远才重连上的：先确认人没回到车边，再补发上锁
+        if lockOnReconnect {
+            lockOnReconnect = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                let cur = self.rssi
+                let expired = self.lockPendingAt.map { Date().timeIntervalSince($0) > 900 } ?? false
+                self.lockPendingAt = nil
+                if expired {
+                    self.log("离开检测已过期，不再补发上锁")
+                    return
+                }
+                if let s = SettingsStore.shared.snapshot(), cur >= PkeEngine.unlockThreshold(s) {
+                    self.log("重连后已在车边（\(cur)），不补发上锁")
+                    return
+                }
+                self.log("断开过（\(cur)），补发上锁")
+                self.state?.pkeEngine.markLocked()
+                self.send(.lock)
+            }
+        }
+
         // 有排队等着的指令，立刻发
         if let cmd = pendingCommand {
             pendingCommand = nil
@@ -305,8 +333,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     /// 把界面上的「5 米解锁 / 12 米上锁」换算成 dBm 下发给模块
     func pushModulePKE() {
         guard let s = SettingsStore.shared.snapshot(), s.pkeEnabled else { return }
-        let u = PkeEngine.rssi(forMeters: s.unlockMeters)
-        let l = PkeEngine.rssi(forMeters: s.lockMeters)
+        let u = PkeEngine.unlockThreshold(s)
+        let l = PkeEngine.lockThreshold(s)
         setPKE(true, unlockRssi: u, lockRssi: l)
     }
 
@@ -451,6 +479,7 @@ extension BLEKeyManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         log("已连接，读服务")
+        disconnectGen += 1
         state?.pkeEngine.linkReset()
         connectingSince = nil
         peripheral.discoverServices([Self.serviceUUID])
@@ -467,6 +496,35 @@ extension BLEKeyManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager,
                         didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         log("断开：\(error?.localizedDescription ?? "正常断开")")
+
+        // 断链本身就是"走远了"的证据。两种处理：
+        // 1. 断开前信号已经很弱 —— 立刻认为离开，重连后补发上锁
+        // 2. 开着「走远断开就上锁」—— 断开满 12 秒还没回来，也判定离开
+        //    （几秒的抖动重连会走 didConnect 把计时作废，不会误锁）
+        let wasUnlocked = state?.pkeEngine.wasUnlocked ?? false
+        let snapshot = SettingsStore.shared.snapshot()
+        if let s = snapshot, s.pkeEnabled, wasUnlocked {
+            let signalWasWeak = rssi <= PkeEngine.unlockThreshold(s) - 3
+            if signalWasWeak {
+                lockOnReconnect = true
+                lockPendingAt = Date()
+                log("断开时信号已弱，重连后补发上锁")
+            }
+            if s.lockOnDisconnect {
+                disconnectGen += 1
+                let gen = disconnectGen
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                    guard let self, self.disconnectGen == gen,
+                          self.phase != .ready,
+                          SettingsStore.shared.snapshot()?.pkeEnabled == true,
+                          self.state?.pkeEngine.wasUnlocked == true else { return }
+                    self.lockOnReconnect = true
+                    self.lockPendingAt = Date()
+                    self.log("蓝牙断开超过 12 秒（走远），重连后立刻上锁")
+                }
+            }
+        }
+
         // 断开就清空判定窗口：重连后从头攒样本，别让断链前的弱信号留下来坑人
         state?.pkeEngine.linkReset()
         phase = .idle
