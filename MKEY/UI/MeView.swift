@@ -77,9 +77,14 @@ struct MeView: View {
                                 showPke = true
                             }
                             divider
-                            row("界面主题", "跟随时间")
+                            linkRow("界面主题", themeLabel) {
+                                state.setTheme(nextTheme)
+                                state.refreshWeather()
+                            }
                             divider
                             row("当前外观", state.themeName)
+                            divider
+                            row("今天天气", state.weatherText.isEmpty ? "获取中…" : state.weatherText)
                             divider
                             linkRow("关于 M KEY", "1.0.0") { showAbout = true }
                         }
@@ -135,6 +140,23 @@ struct MeView: View {
     }
 
     private var divider: some View { Divider().background(MColor.line(night)) }
+
+    /// 点一下在 自动 → 白天 → 晚上 之间循环
+    private var themeLabel: String {
+        switch state.themeMode {
+        case "day": return "白天（点我切）"
+        case "night": return "晚上（点我切）"
+        default: return "自动（点我切）"
+        }
+    }
+
+    private var nextTheme: String {
+        switch state.themeMode {
+        case "auto": return "day"
+        case "day": return "night"
+        default: return "auto"
+        }
+    }
 
     private func row(_ title: String, _ value: String, good: Bool = false) -> some View {
         HStack {
