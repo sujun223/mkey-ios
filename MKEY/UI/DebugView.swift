@@ -32,6 +32,7 @@ struct DebugView: View {
                     infoChip("状态", ble.phase.rawValue)
                     infoChip("RSSI", "\(ble.rssi)")
                     infoChip("随机码", ble.randkey.isEmpty ? "—" : ble.randkey)
+                    infoChip("版本", Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
                 }
                 .padding(.horizontal, 22).padding(.top, 12)
 
