@@ -27,15 +27,16 @@ struct CarView: View {
 
             if let toast {
                 VStack {
-                    Spacer()
                     Text(toast)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .background(Capsule().fill(Color.black.opacity(0.82)))
                         .foregroundColor(.white)
-                        .padding(.bottom, 40)
+                        .padding(.top, 6)
+                    Spacer()
                 }
                 .transition(.opacity)
+                .allowsHitTesting(false)
             }
         }
         .sheet(isPresented: $showPke) { PkeView() }
@@ -157,7 +158,11 @@ struct CarView: View {
     private var actions: some View {
         HStack(spacing: 12) {
             Button {
-                ble.send(.unlock) { _ in state.isUnlocked = true; show("已发送解锁") }
+                show("正在解锁…")
+                ble.send(.unlock) { ok in
+                    if ok { state.isUnlocked = true; show("已发送解锁") }
+                    else { show("链路未就绪，正在重连并补发") }
+                }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "lock.open.fill").font(.system(size: 17))
@@ -172,7 +177,11 @@ struct CarView: View {
             }
 
             Button {
-                ble.send(.lock) { _ in state.isUnlocked = false; show("已发送上锁") }
+                show("正在上锁…")
+                ble.send(.lock) { ok in
+                    if ok { state.isUnlocked = false; show("已发送上锁") }
+                    else { show("链路未就绪，正在重连并补发") }
+                }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "lock.fill").font(.system(size: 17))
@@ -204,8 +213,12 @@ struct CarView: View {
 
     private func qButton(_ title: String, _ icon: String, _ cmd: CarCommand?) -> some View {
         Button {
-            if let cmd { ble.send(cmd) { _ in show("\(title) 已发送") } }
-            else { show("\(title) 后续版本接入") }
+            if let cmd {
+                show("正在发送\(title)…")
+                ble.send(cmd) { ok in
+                    show(ok ? "\(title) 已发送" : "链路未就绪，正在重连并补发")
+                }
+            } else { show("\(title) 后续版本接入") }
         } label: {
             VStack(spacing: 8) {
                 Image(systemName: icon).font(.system(size: 20, weight: .light))
