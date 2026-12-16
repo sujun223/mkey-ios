@@ -125,6 +125,18 @@ struct CarView: View {
 
                 contactShadow(width: w)
 
+                // 地面倒影：车模翻转、压暗、向下渐隐，做出抛光地面的质感
+                Image(state.paint.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: Self.carW)
+                    .scaleEffect(y: -1)
+                    .opacity(night ? 0.26 : 0.16)
+                    .blur(radius: 2.5)
+                    .mask(LinearGradient(colors: [.white, .clear],
+                                         startPoint: .top, endPoint: .bottom))
+                    .offset(x: (w - Self.carW) / 2, y: Self.groundY - carH * Self.carPadRatio)
+
                 Image(state.paint.image)
                     .resizable()
                     .scaledToFit()
