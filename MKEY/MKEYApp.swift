@@ -24,6 +24,9 @@ struct MKEYApp: App {
                     }
                     ble.start()
 
+                    // 蓝牙连上车的那一刻，把手机坐标记成「车辆停放位置」
+                    ParkSpot.shared.bind(ble)
+
                     // 到家 / 到公司 → 暂停监听；离开 → 自动恢复
                     GeoFence.shared.onEnterZone = {
                         guard state.geoPauseEnabled, state.pkeEnabled else { return }
@@ -74,19 +77,4 @@ struct RootView: View {
     }
 }
 
-/// 位置页先留占位：这一版只把蓝牙控车 + 靠近解锁跑通
-struct LocationView: View {
-    var body: some View {
-        ZStack {
-            MColor.bg(isNight: false).ignoresSafeArea()
-            VStack(spacing: 12) {
-                Image(systemName: "location.slash")
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundColor(.secondary)
-                Text("位置功能后续版本接入")
-                    .font(.system(size: 15))
-                    .foregroundColor(.secondary)
-            }
-        }
-    }
-}
+/// 位置页见 UI/LocationView.swift
