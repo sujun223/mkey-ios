@@ -27,6 +27,8 @@ final class PkeEngine: ObservableObject {
     private var samples: [Int] = []
     private var unlockedAt: Date = .distantPast
     private let unlockCooldown: TimeInterval = 8
+    private var lastNearAt: Date = .distantPast
+    private var lastLockAt: Date = .distantPast
 
     func update(rssi: Int) {
         guard rssi < 0 else { return }
@@ -50,6 +52,7 @@ final class PkeEngine: ObservableObject {
         let far = meters >= s.lockMeters || weak
 
         if near {
+            lastNearAt = Date()
             if lastDir != 1 { lastDir = 1; hitCount = 0 }
             hitCount += 1
             stateText = "靠近中 \(meters) m"
@@ -64,8 +67,16 @@ final class PkeEngine: ObservableObject {
         }
 
         if far {
-            guard isUnlocked else {
+            // 模块自带的 PKE 也会开锁，App 未必知道车的真实锁止状态：
+            // 只要 15 分钟内确实靠近过就允许发上锁（锁车是安全方向，重复发无害）
+            let recentlyNear = Date().timeIntervalSince(lastNearAt) < 900
+            guard isUnlocked || recentlyNear else {
                 stateText = "距离 \(meters) m"
+                return
+            }
+            // 5 分钟内不重复发锁车
+            guard Date().timeIntervalSince(lastLockAt) > 300 else {
+                stateText = "已上锁"
                 return
             }
             // 刚解锁的几秒不判上锁，防止开完锁立刻被抖回去
@@ -80,6 +91,7 @@ final class PkeEngine: ObservableObject {
                 isUnlocked = false
                 hitCount = 0
                 stateText = "已远离，上锁"
+                lastLockAt = Date()
                 onAction?(.lock)
             }
             return
@@ -89,10 +101,17 @@ final class PkeEngine: ObservableObject {
         stateText = "距离 \(meters) m"
     }
 
+    /// 距离反解成模块 PKE 用的 RSSI 阈值：rssi = txPower - 10n·log10(d)
+    static func rssi(forMeters m: Double) -> Int {
+        Int((-59.0 - 22.0 * log10(max(m, 0.5))).rounded())
+    }
+
     func reset() {
         hitCount = 0
         lastDir = 0
         isUnlocked = false
+        lastNearAt = .distantPast
+        lastLockAt = .distantPast
         samples.removeAll()
         meters = 0
         stateText = "待机"
