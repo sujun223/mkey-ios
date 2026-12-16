@@ -3,6 +3,7 @@ import SwiftUI
 struct PkeView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var ble: BLEKeyManager
+    @ObservedObject private var geo = GeoFence.shared
     @Environment(\.dismiss) private var dismiss
 
     private var night: Bool { state.isNight }
@@ -16,6 +17,7 @@ struct PkeView: View {
                     nav
                     signalCard
                     sliders
+                    geoCard
                     rows
                     hint
                 }
@@ -110,6 +112,62 @@ struct PkeView: View {
             Slider(value: value, in: range, step: 1)
                 .tint(MColor.blue)
         }
+    }
+
+    // MARK: - 地点规则
+
+    private var geoCard: some View {
+        MCard(night: night, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("到家 / 到公司 自动停止监听")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(MColor.text(night))
+                        Text(state.geoPaused ? "当前在暂停区，监听已停" : geo.monitoredText)
+                            .font(.system(size: 11))
+                            .foregroundColor(MColor.sub(night))
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { state.geoPauseEnabled },
+                        set: { on in
+                            state.geoPauseEnabled = on
+                            if on { GeoFence.shared.start() }
+                        }))
+                        .labelsHidden()
+                        .tint(MColor.blue)
+                }
+
+                HStack(spacing: 10) {
+                    geoButton("设为家", geo.homeText) { GeoFence.shared.markCurrent("home") }
+                    geoButton("设为公司", geo.companyText) { GeoFence.shared.markCurrent("company") }
+                }
+
+                Text("按当前定位记录，进出 200 米范围时自动停/恢复监听。家里待着、上班坐着时不再耗电；被暂停后会记得，下次回来前先恢复。")
+                    .font(.system(size: 10.5))
+                    .lineSpacing(2)
+                    .foregroundColor(MColor.sub(night).opacity(0.85))
+            }
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private func geoButton(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(MColor.text(night))
+                Text(value).font(.system(size: 9.5))
+                    .foregroundColor(MColor.sub(night))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10)
+                .fill(night ? Color.white.opacity(0.05) : Color.black.opacity(0.03)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MColor.line(night), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var rows: some View {
