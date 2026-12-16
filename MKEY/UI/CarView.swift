@@ -103,19 +103,16 @@ struct CarView: View {
             // 车图内容底部对齐接地面：把底部透明留白补回来，车就不会飘
             let carTop = Self.groundY - carH * (1 - Self.carPadRatio)
             ZStack(alignment: .topLeading) {
-                // 实景背景：只加边缘羽化 + 轻微压角，照片保持通透
+                // 实景背景：原图像素直出，不加蒙版、不做羽化
                 Image(state.bgName)
                     .resizable()
                     .scaledToFill()
                     .frame(width: w, height: Self.heroH)
-                    .blur(radius: 0.8)
                     .clipped()
-                    .overlay(bgTint)
-                    .mask(bgFeather)
 
                 weatherAnimation
                     .frame(width: w, height: Self.heroH)
-                    .mask(bgFeather)
+                    .clipped()
 
                 // 地面暖光池（开灯时才有）
                 if state.isUnlocked {
@@ -166,25 +163,6 @@ struct CarView: View {
         .padding(.top, 6)
     }
 
-    /// 轻微主题蒙版：只压一点色温 + 收个角，照片本体不动
-    private var bgTint: some View {
-        ZStack {
-            (night ? Color.black : Color.white).opacity(night ? 0.10 : 0.05)
-            RadialGradient(colors: [.clear, Color.black.opacity(night ? 0.45 : 0.16)],
-                           center: .center, startRadius: 100, endRadius: 330)
-        }
-        .allowsHitTesting(false)
-    }
-
-    /// 上下羽化，让照片自然过渡进页面底色，不再是硬邦邦的一条横幅
-    private var bgFeather: LinearGradient {
-        LinearGradient(stops: [
-            .init(color: .clear, location: 0.00),
-            .init(color: .black, location: 0.12),
-            .init(color: .black, location: 0.92),
-            .init(color: .clear, location: 1.00)
-        ], startPoint: .top, endPoint: .bottom)
-    }
 
     /// 接地阴影：环境软阴影 + 贴地硬阴影 + 轮胎暗斑，车才像压在地上
     private func contactShadow(width: CGFloat) -> some View {
