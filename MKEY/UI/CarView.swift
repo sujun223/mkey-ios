@@ -5,6 +5,7 @@ struct CarView: View {
     @EnvironmentObject var ble: BLEKeyManager
     @State private var showPke = false
     @State private var toast: String?
+    @State private var showTopDown = false
 
     private var night: Bool { state.isNight }
 
@@ -23,6 +24,7 @@ struct CarView: View {
                     header
                     hero
                     colors
+                    topHint
                     chips
                     actions
                     quad
@@ -46,6 +48,11 @@ struct CarView: View {
             }
         }
         .sheet(isPresented: $showPke) { PkeView() }
+        .fullScreenCover(isPresented: $showTopDown) {
+            TopDownView(onClose: { showTopDown = false })
+                .environmentObject(state)
+                .environmentObject(ble)
+        }
     }
 
     // MARK: - 头部
@@ -125,6 +132,16 @@ struct CarView: View {
                     .offset(x: (w - Self.carW) / 2, y: carTop)
             }
             .frame(width: w, height: Self.heroH)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 18)
+                    .onEnded { v in
+                        // 车模区域往上滑 → 俯视图
+                        if v.translation.height < -50, abs(v.translation.width) < 70 {
+                            withAnimation(.easeOut(duration: 0.2)) { showTopDown = true }
+                        }
+                    }
+            )
         }
         .frame(height: Self.heroH + 6)
         .padding(.top, 6)
@@ -227,6 +244,25 @@ struct CarView: View {
         }
         .padding(.horizontal, 26)
         .padding(.top, 8)
+    }
+
+    /// 上滑入口：不占地方，但让人知道车模能往上拉
+    private var topHint: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { showTopDown = true }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
+                Text("上滑查看胎压与快捷控制")
+            }
+            .font(.system(size: 11))
+            .foregroundColor(MColor.sub(night).opacity(0.85))
+            .frame(maxWidth: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+        .padding(.horizontal, 26)
     }
 
     private var chips: some View {
