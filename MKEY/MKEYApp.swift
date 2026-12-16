@@ -41,6 +41,9 @@ struct MKEYApp: App {
 
                     // 上次是开着监听的：把静音保活接上
                     if state.pkeEnabled { KeepAlive.shared.start() }
+
+                    // 取当天天气，车模背景跟着晴/阴/雨变
+                    state.refreshWeather()
                 }
         }
     }
