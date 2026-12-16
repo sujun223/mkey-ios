@@ -8,6 +8,12 @@ struct CarView: View {
 
     private var night: Bool { state.isNight }
 
+    // 车模与接地面的几何常量
+    private static let heroH: CGFloat = 238
+    private static let carW: CGFloat = 340
+    private static let groundY: CGFloat = 214      // 接地面（hero 内坐标）
+    private static let carPadRatio: CGFloat = 0.165 // 车图底部透明留白占高度的比例
+
     var body: some View {
         ZStack {
             MColor.bg(isNight: night).ignoresSafeArea()
@@ -83,83 +89,117 @@ struct CarView: View {
     // MARK: - 车图
 
     private var hero: some View {
-        ZStack {
-            ZStack {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let carH = Self.carW * 0.5
+            // 车图内容底部对齐接地面：把底部透明留白补回来，车就不会飘
+            let carTop = Self.groundY - carH * (1 - Self.carPadRatio)
+            ZStack(alignment: .topLeading) {
                 Image(state.bgName)
                     .resizable()
                     .scaledToFill()
-                    .frame(height: 210)
+                    .frame(width: w, height: Self.heroH)
                     .clipped()
-                    .opacity(night ? 1 : 0.95)
 
-                weatherLayer
+                weatherAnimation
+                    .frame(width: w, height: Self.heroH)
+
+                // 地面暖光池（开灯时才有）
+                if state.isUnlocked {
+                    Ellipse()
+                        .fill(RadialGradient(colors: [Color(hex: 0xFFE9C0).opacity(night ? 0.40 : 0.18), .clear],
+                                             center: .center, startRadius: 2, endRadius: 130))
+                        .frame(width: 300, height: 76)
+                        .position(x: w * 0.5 - 62, y: Self.groundY - 18)
+                        .blendMode(.screen)
+                        .allowsHitTesting(false)
+                }
+
+                contactShadow(width: w)
+
+                Image(state.paint.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: Self.carW)
+                    .overlay(headlightOverlay)
+                    .offset(x: (w - Self.carW) / 2, y: carTop)
             }
-            .mask(
-                LinearGradient(colors: [.clear, .black, .black, .clear],
-                               startPoint: .top, endPoint: .bottom)
-            )
-
-            Image(state.paint.image)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 340)
-                .shadow(color: .black.opacity(0.55), radius: 18, x: 0, y: 16)
+            .frame(width: w, height: Self.heroH)
         }
-        .frame(height: 232)
+        .frame(height: Self.heroH + 6)
         .padding(.top, 6)
     }
 
-    /// 按当天天气在车库里叠一层：晴出太阳、阴压灰、雨挂雨丝、雪飘雪点
+    /// 接地阴影：环境软阴影 + 贴地硬阴影 + 轮胎暗斑，车才像压在地上
+    private func contactShadow(width: CGFloat) -> some View {
+        ZStack {
+            Ellipse()
+                .fill(Color.black.opacity(0.26))
+                .frame(width: Self.carW * 0.95, height: 30)
+                .blur(radius: 18)
+                .position(x: width * 0.5, y: Self.groundY - 12)
+            Ellipse()
+                .fill(Color.black.opacity(0.5))
+                .frame(width: Self.carW * 0.80, height: 13)
+                .blur(radius: 7)
+                .position(x: width * 0.5, y: Self.groundY - 2)
+            HStack(spacing: Self.carW * 0.42) {
+                Ellipse().fill(Color.black.opacity(0.55)).frame(width: 66, height: 9).blur(radius: 5)
+                Ellipse().fill(Color.black.opacity(0.55)).frame(width: 66, height: 9).blur(radius: 5)
+            }
+            .position(x: width * 0.5, y: Self.groundY - 3)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// 大灯：解锁/启动时亮，上锁时灭
     @ViewBuilder
-    private var weatherLayer: some View {
+    private var headlightOverlay: some View {
+        if state.isUnlocked {
+            ZStack {
+                RadialGradient(colors: [Color(hex: 0xFFF4DA).opacity(0.55), .clear],
+                               center: .center, startRadius: 4, endRadius: 74)
+                    .frame(width: 160, height: 118)
+                    .offset(x: -52, y: -6)
+                    .blendMode(.screen)
+                Circle().fill(Color.white).frame(width: 13).blur(radius: 3.5)
+                    .offset(x: -74, y: -8)
+                Circle().fill(Color.white.opacity(0.85)).frame(width: 9).blur(radius: 2.5)
+                    .offset(x: -46, y: -6)
+            }
+            .allowsHitTesting(false)
+            .transaction { $0.animation = nil }
+        }
+    }
+
+    /// 动态天气层：雨丝下落、雪点飘、夜里星星闪；晴天什么都不画
+    @ViewBuilder
+    private var weatherAnimation: some View {
         switch state.weatherEffect {
         case "rain":
-            ZStack {
-                Color(hex: 0x0B2A4A).opacity(night ? 0.40 : 0.24)
-                Canvas { ctx, size in
-                    for i in 0..<44 {
-                        let x = CGFloat((i * 397) % max(Int(size.width), 1))
-                        let y = CGFloat((i * 173) % max(Int(size.height), 1))
-                        var p = Path()
-                        p.move(to: CGPoint(x: x, y: y))
-                        p.addLine(to: CGPoint(x: x - 10, y: y + 30))
-                        ctx.stroke(p, with: .color(.white.opacity(0.30)), lineWidth: 1.3)
-                    }
+            TimelineView(.animation(minimumInterval: 1.0 / 26.0)) { ctx in
+                Canvas { g, size in
+                    WeatherDraw.rain(g, size, ctx.date.timeIntervalSinceReferenceDate)
                 }
             }
             .allowsHitTesting(false)
 
         case "snow":
-            ZStack {
-                Color.white.opacity(night ? 0.10 : 0.22)
-                Canvas { ctx, size in
-                    for i in 0..<60 {
-                        let x = CGFloat((i * 211) % max(Int(size.width), 1))
-                        let y = CGFloat((i * 97) % max(Int(size.height), 1))
-                        ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 3, height: 3)),
-                                 with: .color(.white.opacity(0.85)))
-                    }
+            TimelineView(.animation(minimumInterval: 1.0 / 14.0)) { ctx in
+                Canvas { g, size in
+                    WeatherDraw.snow(g, size, ctx.date.timeIntervalSinceReferenceDate)
                 }
             }
             .allowsHitTesting(false)
 
-        case "cloudy":
-            Color(hex: 0x8B97A5).opacity(night ? 0.16 : 0.13)
-                .allowsHitTesting(false)
-
-        default:   // clear
+        default:
             if night {
-                RadialGradient(colors: [Color(hex: 0x9FC4FF).opacity(0.28), .clear],
-                               center: UnitPoint(x: 0.80, y: 0.10),
-                               startRadius: 6, endRadius: 175)
-                    .blendMode(.screen)
-                    .allowsHitTesting(false)
-            } else {
-                RadialGradient(colors: [Color(hex: 0xFFE9B8).opacity(0.80), .clear],
-                               center: UnitPoint(x: 0.82, y: 0.10),
-                               startRadius: 6, endRadius: 195)
-                    .blendMode(.screen)
-                    .allowsHitTesting(false)
+                TimelineView(.animation(minimumInterval: 1.0 / 8.0)) { ctx in
+                    Canvas { g, size in
+                        WeatherDraw.stars(g, size, ctx.date.timeIntervalSinceReferenceDate)
+                    }
+                }
+                .allowsHitTesting(false)
             }
         }
     }
@@ -345,6 +385,58 @@ struct CarView: View {
         withAnimation { toast = s }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
             withAnimation { toast = nil }
+        }
+    }
+}
+
+/// 雨天/雪天/星空的逐帧绘制
+enum WeatherDraw {
+
+    /// 稳定伪随机（同一个 i 每帧一样，雨丝才有固定轨迹）
+    private static func rnd(_ i: Int, _ salt: Int) -> Double {
+        let x = sin(Double(i) * 12.9898 + Double(salt) * 78.233) * 43758.5453
+        return x - floor(x)
+    }
+
+    static func rain(_ g: GraphicsContext, _ size: CGSize, _ t: Double) {
+        guard size.width > 1, size.height > 1 else { return }
+        let n = 46
+        for i in 0..<n {
+            let speed = 300 + rnd(i, 2) * 280
+            let len = 18 + rnd(i, 3) * 26
+            let baseX = rnd(i, 1) * (size.width + 80) - 40
+            let y = (rnd(i, 4) * size.height + t * speed)
+                .truncatingRemainder(dividingBy: size.height + len) - len
+            var p = Path()
+            p.move(to: CGPoint(x: baseX, y: y))
+            p.addLine(to: CGPoint(x: baseX - len * 0.28, y: y + len))
+            g.stroke(p, with: .color(.white.opacity(0.16 + rnd(i, 5) * 0.14)), lineWidth: 1.2)
+        }
+    }
+
+    static func snow(_ g: GraphicsContext, _ size: CGSize, _ t: Double) {
+        guard size.width > 1, size.height > 1 else { return }
+        for i in 0..<54 {
+            let speed = 26 + rnd(i, 2) * 30
+            let y = (rnd(i, 4) * size.height + t * speed)
+                .truncatingRemainder(dividingBy: size.height) - 6
+            let x = rnd(i, 1) * size.width + sin(t * 0.8 + Double(i)) * 9
+            let r = 1.2 + rnd(i, 3) * 1.6
+            g.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
+                   with: .color(.white.opacity(0.75)))
+        }
+    }
+
+    static func stars(_ g: GraphicsContext, _ size: CGSize, _ t: Double) {
+        guard size.width > 1, size.height > 1 else { return }
+        let sky = size.height * 0.58
+        for i in 0..<70 {
+            let x = rnd(i, 1) * size.width
+            let y = rnd(i, 2) * sky
+            let tw = 0.35 + 0.65 * abs(sin(t * 1.1 + Double(i) * 0.7))
+            let r = 0.7 + rnd(i, 3) * 1.1
+            g.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
+                   with: .color(.white.opacity(0.45 * tw)))
         }
     }
 }
