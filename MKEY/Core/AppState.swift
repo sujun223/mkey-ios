@@ -45,6 +45,13 @@ final class AppState: ObservableObject {
     @AppStorage("geoPauseEnabled") var geoPauseEnabled: Bool = false
     /// 当前是否处在暂停区（被地点规则临时关掉了）
     @AppStorage("geoPaused") var geoPaused: Bool = false
+    /// 外观：auto / day / night
+    @AppStorage("themeMode") var themeMode: String = "auto"
+
+    /// 天气（clear / cloudy / rain / snow），以及白天黑夜
+    @Published var weatherKind: String = "clear"
+    @Published var weatherIsDay: Bool = true
+    @Published var weatherText: String = ""
 
     @Published var tab: Int = 0
     @Published var isUnlocked: Bool = true
@@ -60,6 +67,10 @@ final class AppState: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             self?.clock = Date()
         }
+        // 天气每 30 分钟刷一次，背景跟着变
+        Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
+            self?.refreshWeather()
+        }
         // 把 PkeEngine 的变化转发出去，界面里的距离/状态才会实时刷新
         pkeEngine.objectWillChange
             .sink { [weak self] _ in
@@ -70,14 +81,48 @@ final class AppState: ObservableObject {
 
     var paint: CarPaint { CarPaint.all[min(paintIndex, CarPaint.all.count - 1)] }
 
-    /// 07:00 - 19:00 浅色，其余深色（跟随时间自动切）
+    /// 自动看时间，也可以手动锁成白天 / 晚上
     var isNight: Bool {
-        let h = Calendar.current.component(.hour, from: clock)
-        return h < 7 || h >= 19
+        switch themeMode {
+        case "day": return false
+        case "night": return true
+        default:
+            let h = Calendar.current.component(.hour, from: clock)
+            return h < 7 || h >= 19
+        }
     }
 
     var themeName: String {
-        isNight ? "深色（19:00-07:00）" : "浅色（07:00-19:00）"
+        switch themeMode {
+        case "day": return "白天（手动）"
+        case "night": return "晚上（手动）"
+        default: return isNight ? "深色（19:00-07:00）" : "浅色（07:00-19:00）"
+        }
+    }
+
+    /// 车模背景：白天 / 晚上的实拍车库
+    var bgName: String { isNight ? "garage_dark" : "garage_light" }
+
+    /// 背景上叠的天气效果：clear / cloudy / rain / snow
+    var weatherEffect: String {
+        if weatherText.isEmpty { return isNight ? "clear" : "cloudy" }
+        return weatherKind
+    }
+
+    func setTheme(_ mode: String) {
+        themeMode = mode
+        objectWillChange.send()
+    }
+
+    func refreshWeather() {
+        WeatherService.shared.onUpdate = { [weak self] w in
+            guard let self else { return }
+            self.weatherKind = w.kind
+            self.weatherIsDay = w.isDay
+            self.weatherText = "\(w.text) \(w.temp)°"
+            self.objectWillChange.send()
+        }
+        WeatherService.shared.refresh()
     }
 
     var clockText: String {
