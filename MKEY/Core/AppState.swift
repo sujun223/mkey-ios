@@ -41,6 +41,10 @@ final class AppState: ObservableObject {
     @AppStorage("lockMeters") var lockMeters: Double = 12
     @AppStorage("savedDeviceName") var savedDeviceName: String = ""
     @AppStorage("nickname") var nickname: String = "车主"
+    /// 到家 / 到公司自动暂停监听
+    @AppStorage("geoPauseEnabled") var geoPauseEnabled: Bool = false
+    /// 当前是否处在暂停区（被地点规则临时关掉了）
+    @AppStorage("geoPaused") var geoPaused: Bool = false
 
     @Published var tab: Int = 0
     @Published var isUnlocked: Bool = true
@@ -90,7 +94,14 @@ final class AppState: ObservableObject {
     func setPke(_ on: Bool) {
         pkeEnabled = on
         syncSettings()
-        if !on { pkeEngine.reset() }
+        if on {
+            // 开着监听就让静音音频保活，避免 iOS 把进程挂起
+            KeepAlive.shared.start()
+        } else {
+            pkeEngine.reset()
+            KeepAlive.shared.stop()
+        }
+        objectWillChange.send()
     }
 
     func setThresholds(unlock: Double, lock: Double) {
