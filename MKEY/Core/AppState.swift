@@ -22,6 +22,11 @@ struct PkeSettings {
     var pkeEnabled: Bool = false
     var unlockMeters: Double = 5
     var lockMeters: Double = 12
+    /// 现场校准得到的真实 RSSI（0 = 没校准，按距离公式算）
+    var unlockRssi: Int = 0
+    var lockRssi: Int = 0
+    /// 走远蓝牙断开就上锁
+    var lockOnDisconnect: Bool = true
 }
 
 /// 给 PkeEngine 读的一份快照
@@ -40,6 +45,11 @@ final class AppState: ObservableObject {
     @AppStorage("pkeEnabled") var pkeEnabled: Bool = false
     @AppStorage("unlockMeters") var unlockMeters: Double = 5
     @AppStorage("lockMeters") var lockMeters: Double = 12
+    @AppStorage("unlockRssi") var unlockRssi: Int = 0
+    @AppStorage("lockRssi") var lockRssi: Int = 0
+    @AppStorage("lockOnDisconnect") var lockOnDisconnect: Bool = true
+    /// 校准时给界面的一行提示
+    @Published var calibrateNote: String = ""
     @AppStorage("savedDeviceName") var savedDeviceName: String = ""
     @AppStorage("nickname") var nickname: String = "车主"
     /// 到家 / 到公司自动暂停监听
@@ -147,8 +157,55 @@ final class AppState: ObservableObject {
     }
 
     func syncSettings() {
-        let s = PkeSettings(pkeEnabled: pkeEnabled, unlockMeters: unlockMeters, lockMeters: lockMeters)
+        let s = PkeSettings(pkeEnabled: pkeEnabled,
+                            unlockMeters: unlockMeters,
+                            lockMeters: lockMeters,
+                            unlockRssi: unlockRssi,
+                            lockRssi: lockRssi,
+                            lockOnDisconnect: lockOnDisconnect)
         SettingsStore.shared.update(s)
+    }
+
+    // MARK: - 阈值
+
+    var calibrated: Bool { unlockRssi != 0 || lockRssi != 0 }
+    var unlockThreshold: Int { PkeEngine.unlockThreshold(SettingsStore.shared.current) }
+    var lockThreshold: Int { PkeEngine.lockThreshold(SettingsStore.shared.current) }
+
+    func setLockOnDisconnect(_ on: Bool) {
+        lockOnDisconnect = on
+        syncSettings()
+        objectWillChange.send()
+    }
+
+    /// 站到想解锁的位置，点一下：把当前真实信号记成解锁线
+    func calibrateUnlock() {
+        let v = pkeEngine.lastSmooth
+        guard v != 0 else { calibrateNote = "信号还没读到，等两秒再点"; return }
+        unlockRssi = v
+        syncSettings()
+        calibrateNote = "解锁点已记成 \(v) dBm"
+        objectWillChange.send()
+    }
+
+    /// 站到想上锁的位置，点一下：记录上锁线，并保证比解锁线弱 6 dB
+    func calibrateLock() {
+        let v = pkeEngine.lastSmooth
+        guard v != 0 else { calibrateNote = "信号还没读到，等两秒再点"; return }
+        let u = unlockThreshold
+        let fixed = min(v, u - 6)
+        lockRssi = fixed
+        syncSettings()
+        calibrateNote = fixed == v ? "上锁点已记成 \(fixed) dBm" : "这里比解锁点还近，已往外挪到 \(fixed) dBm"
+        objectWillChange.send()
+    }
+
+    func clearCalibration() {
+        unlockRssi = 0
+        lockRssi = 0
+        syncSettings()
+        calibrateNote = "已恢复按距离估算"
+        objectWillChange.send()
     }
 
     func setPke(_ on: Bool) {
