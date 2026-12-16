@@ -35,7 +35,7 @@ struct VirtualSky: View {
                 Circle()
                     .fill(pal.disc)
                     .frame(width: pal.discSize, height: pal.discSize)
-                    .blur(radius: 3)
+                    .blur(radius: 6)
                     .opacity(pal.discAlpha)
                     .position(x: w * pal.glowX, y: h * horizon * 0.30)
 
@@ -149,7 +149,7 @@ struct SkyPalette {
                 cloud = Color(hex: 0x101C2C); cloudAlpha = 0.45
                 horizonGlow = Color(hex: 0x27456B); horizonAlpha = 0.30
                 reflect = Color(hex: 0x36618F); reflectAlpha = 0.22
-                disc = Color(hex: 0xEAF2FF); discAlpha = 0.92; discSize = 26
+                disc = Color(hex: 0xEAF2FF); discAlpha = 0.85; discSize = 26
             } else {
                 sky = [Color(hex: 0x8FB6E0), Color(hex: 0xB9D3EE), Color(hex: 0xDDECFA)]
                 ground = [Color(hex: 0xE8EFF7), Color(hex: 0xF1F5FB), Color(hex: 0xF8FAFD)]
@@ -157,7 +157,7 @@ struct SkyPalette {
                 cloud = Color(hex: 0xFFFFFF); cloudAlpha = 0.40
                 horizonGlow = Color(hex: 0xFFFFFF); horizonAlpha = 0.45
                 reflect = Color(hex: 0xFFFFFF); reflectAlpha = 0.55
-                disc = Color(hex: 0xFFFDF0); discAlpha = 0.88; discSize = 34
+                disc = Color(hex: 0xFFFDF0); discAlpha = 0.70; discSize = 34
             }
         }
     }
