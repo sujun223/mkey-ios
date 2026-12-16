@@ -23,6 +23,24 @@ struct MKEYApp: App {
                         ble.send(cmd)
                     }
                     ble.start()
+
+                    // 到家 / 到公司 → 暂停监听；离开 → 自动恢复
+                    GeoFence.shared.onEnterZone = {
+                        guard state.geoPauseEnabled, state.pkeEnabled else { return }
+                        state.geoPaused = true
+                        state.setPke(false)
+                        ble.disconnect()
+                    }
+                    GeoFence.shared.onExitZone = {
+                        guard state.geoPauseEnabled, state.geoPaused else { return }
+                        state.geoPaused = false
+                        state.setPke(true)
+                        ble.connectKnown()
+                    }
+                    GeoFence.shared.start()
+
+                    // 上次是开着监听的：把静音保活接上
+                    if state.pkeEnabled { KeepAlive.shared.start() }
                 }
         }
     }
