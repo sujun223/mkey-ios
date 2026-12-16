@@ -48,7 +48,6 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var randkeyTime: Date = .distantPast
     private var writeQueue: [() -> Void] = []
     private var isWriting = false
-    private var rssiTimer: Timer?
     private var scanTimer: Timer?
     private var handshakeTimer: Timer?
     private var watchdog: Timer?
@@ -316,24 +315,34 @@ final class BLEKeyManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - RSSI
+    // MARK: - RSSI / 保活（事件驱动：读完一次立刻预约下一次，后台被唤醒也能续上）
+
+    private var rssiLoopOn = false
+    private var readCount = 0
+    private var lastWriteAt: Date = .distantPast
 
     private func startRssiWatch() {
-        stopRssiWatch()
-        rssiTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self, let p = self.peripheral, p.state == .connected else { return }
-            p.readRSSI()
-        }
+        guard !rssiLoopOn else { return }
+        rssiLoopOn = true
+        pollRssi()
     }
 
     private func stopRssiWatch() {
-        rssiTimer?.invalidate()
-        rssiTimer = nil
+        rssiLoopOn = false
+    }
+
+    private func pollRssi() {
+        guard rssiLoopOn, let p = peripheral, p.state == .connected else { return }
+        p.readRSSI()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.pollRssi()
+        }
     }
 
     // MARK: - 写入（串行）
 
     private func write(_ bytes: [UInt8]) {
+        lastWriteAt = Date()
         writeQueue.append { [weak self] in
             guard let self, let p = self.peripheral, let c = self.writeChar, p.state == .connected else { return }
             let data = Data(bytes)
@@ -547,5 +556,12 @@ extension BLEKeyManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         rssi = RSSI.intValue
         state?.pkeEngine.update(rssi: rssi)
+        // 每 6 拍（约 6 秒）发一次保活帧：既满足模块 12 秒空闲上限，
+        // 又制造一次 BLE 回包把后台的 App 叫醒，让信号链继续跑
+        readCount += 1
+        if readCount % 6 == 0, phase == .ready, Date().timeIntervalSince(lastWriteAt) > 5 {
+            let pwd = KD.password(forName: peripheral.name ?? connectedName)
+            write(KD.resetFrame(password: pwd))
+        }
     }
 }
