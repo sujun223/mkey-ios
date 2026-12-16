@@ -298,6 +298,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
         log("PKE \(on ? "开" : "关")，阈值 \(unlockRssi)/\(lockRssi)")
         write(f1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.write(f2) }
+        // 下完阈值回读一次，模块认不认这条配置就能在日志里看到
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.queryPKE() }
     }
 
     /// 把界面上的「5 米解锁 / 12 米上锁」换算成 dBm 下发给模块
@@ -521,10 +523,13 @@ extension BLEKeyManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral,
                     didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let data = characteristic.value else { return }
-        // 模块对 PKESET / OEPKE 这类 ASCII 指令的回包也走同一个通道，
-        // 单独解出来写日志，方便在「蓝牙」页确认模块到底认没认
-        if let txt = String(data: data, encoding: .utf8), txt.contains("PKE") {
-            log("模块：" + txt.trimmingCharacters(in: .whitespacesAndNewlines))
+        // 模块对 PKESET / OEPKE / PKEGET 这类 ASCII 指令的回包也走同一个通道。
+        // 十六进制协议帧以 0x55 开头；其它能按 UTF-8 读成可打印字符的，都当模块原文记下来，
+        // 这样"模块到底理不理这几条指令"在「蓝牙」页能一眼看出
+        if data.first != 0x55, let txt = String(data: data, encoding: .utf8) {
+            let clean = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let printable = !clean.isEmpty && clean.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0.isPunctuation || $0 == "," || $0 == "#") }
+            if printable { log("模块原文：" + clean) } else { log("模块回包(非文本) " + KD.bytesToHex([UInt8](data))) }
         }
         let hex = KD.bytesToHex([UInt8](data))
         rxBuffer += hex.uppercased()
