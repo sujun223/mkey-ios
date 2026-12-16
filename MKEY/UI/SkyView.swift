@@ -43,30 +43,17 @@ struct VirtualSky: View {
                     .opacity(pal.discAlpha)
                     .position(x: w * pal.glowX, y: hy * 0.28)
 
-                // 横向光带，镜头感
-                Rectangle()
-                    .fill(LinearGradient(colors: [.clear, pal.glow.opacity(pal.streakAlpha), .clear],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: w, height: 2.5)
-                    .blur(radius: 3)
-                    .position(x: w * 0.5, y: hy * 0.28)
-                    .blendMode(.screen)
 
                 // 云：两层不同速度，做出纵深
                 cloudLayer(w: w, h: hy, drift: drift, alpha: pal.cloudAlpha, blur: 16)
                 cloudLayer(w: w, h: hy, drift: drift2, alpha: pal.cloudAlpha * 0.55, blur: 30)
 
-                // 地平线亮线 + 柔光带
-                Rectangle()
-                    .fill(LinearGradient(colors: [.clear, pal.horizonGlow.opacity(pal.horizonLineAlpha), .clear],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: w, height: 1.2)
-                    .blur(radius: 2)
-                    .position(x: w * 0.5, y: hy)
+                // 地平线：只有一层很宽的柔光，不画硬线
                 LinearGradient(colors: [.clear, pal.horizonGlow.opacity(pal.horizonAlpha), .clear],
                                startPoint: .top, endPoint: .bottom)
-                    .frame(width: w, height: h * 0.18)
+                    .frame(width: w, height: h * 0.22)
                     .position(x: w / 2, y: hy)
+                    .blur(radius: 10)
 
                 // 虚拟地面
                 VStack(spacing: 0) {
@@ -80,6 +67,9 @@ struct VirtualSky: View {
                             .frame(width: w * 1.25, height: 86)
                             .offset(y: -26)
                             .blur(radius: 8)
+                        // 地面远端压暗，做出影棚地面的纵深
+                        LinearGradient(colors: [.clear, Color.black.opacity(night ? 0.55 : 0.10)],
+                                       startPoint: .top, endPoint: .bottom)
                     }
                     .frame(height: h - hy)
                 }
