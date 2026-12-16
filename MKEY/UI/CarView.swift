@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct CarView: View {
     @EnvironmentObject var state: AppState
@@ -102,14 +103,21 @@ struct CarView: View {
             // 车图内容底部对齐接地面：把底部透明留白补回来，车就不会飘
             let carTop = Self.groundY - carH * (1 - Self.carPadRatio)
             ZStack(alignment: .topLeading) {
+                // 背景照片：降饱和 + 主题蒙版 + 上下羽化，让它像“环境”，不像监控画面
                 Image(state.bgName)
                     .resizable()
                     .scaledToFill()
                     .frame(width: w, height: Self.heroH)
+                    .blur(radius: night ? 2.2 : 1.8)
                     .clipped()
+                    .saturation(night ? 0.55 : 0.45)
+                    .contrast(night ? 0.96 : 0.90)
+                    .overlay(bgTint)
+                    .mask(bgFeather)
 
                 weatherAnimation
                     .frame(width: w, height: Self.heroH)
+                    .mask(bgFeather)
 
                 // 地面暖光池（开灯时才有）
                 if state.isUnlocked {
@@ -133,11 +141,12 @@ struct CarView: View {
             }
             .frame(width: w, height: Self.heroH)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 18)
+            // 用 highPriorityGesture，否则竖向拖动会被外层 ScrollView 抢走，上滑进不去俯视图
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 12)
                     .onEnded { v in
-                        // 车模区域往上滑 → 俯视图
-                        if v.translation.height < -50, abs(v.translation.width) < 70 {
+                        if v.translation.height < -40, abs(v.translation.width) < 90 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             withAnimation(.easeOut(duration: 0.2)) { showTopDown = true }
                         }
                     }
@@ -145,6 +154,27 @@ struct CarView: View {
         }
         .frame(height: Self.heroH + 6)
         .padding(.top, 6)
+    }
+
+    /// 照片上叠的主题色：深色压暗压蓝，浅色提亮并往页面底色靠
+    private var bgTint: some View {
+        ZStack {
+            (night ? Color(hex: 0x070A0E) : Color(hex: 0xF3F7FC))
+                .opacity(night ? 0.32 : 0.28)
+            RadialGradient(colors: [.clear, Color(hex: night ? 0x04060A : 0xE2EAF4).opacity(night ? 0.9 : 0.85)],
+                           center: .center, startRadius: 40, endRadius: 270)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// 上下羽化，让照片自然过渡进页面底色，不再是硬邦邦的一条横幅
+    private var bgFeather: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: .clear, location: 0.00),
+            .init(color: .black, location: 0.16),
+            .init(color: .black, location: 0.90),
+            .init(color: .clear, location: 1.00)
+        ], startPoint: .top, endPoint: .bottom)
     }
 
     /// 接地阴影：环境软阴影 + 贴地硬阴影 + 轮胎暗斑，车才像压在地上
@@ -246,7 +276,7 @@ struct CarView: View {
         .padding(.top, 8)
     }
 
-    /// 上滑入口：不占地方，但让人知道车模能往上拉
+    /// 上滑入口：点也行、往上拖也行
     private var topHint: some View {
         Button {
             withAnimation(.easeOut(duration: 0.2)) { showTopDown = true }
@@ -261,6 +291,14 @@ struct CarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { v in
+                    if v.translation.height < -40, abs(v.translation.width) < 90 {
+                        withAnimation(.easeOut(duration: 0.2)) { showTopDown = true }
+                    }
+                }
+        )
         .padding(.top, 10)
         .padding(.horizontal, 26)
     }
