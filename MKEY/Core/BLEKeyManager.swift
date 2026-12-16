@@ -219,6 +219,9 @@ final class BLEKeyManager: NSObject, ObservableObject {
         handshaked = true
         phase = .ready
         startRssiWatch()
+        // 握手完成就把模块侧 PKE 打开：模块自己按 RSSI 判距开锁/落锁，
+        // App 不用一直算，后台被挂起一秒也不影响模块自己的判断
+        pushModulePKE()
         // 有排队等着的指令，立刻发
         if let cmd = pendingCommand {
             pendingCommand = nil
@@ -295,6 +298,14 @@ final class BLEKeyManager: NSObject, ObservableObject {
         log("PKE \(on ? "开" : "关")，阈值 \(unlockRssi)/\(lockRssi)")
         write(f1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.write(f2) }
+    }
+
+    /// 把界面上的「5 米解锁 / 12 米上锁」换算成 dBm 下发给模块
+    func pushModulePKE() {
+        guard let s = SettingsStore.shared.snapshot(), s.pkeEnabled else { return }
+        let u = PkeEngine.rssi(forMeters: s.unlockMeters)
+        let l = PkeEngine.rssi(forMeters: s.lockMeters)
+        setPKE(true, unlockRssi: u, lockRssi: l)
     }
 
     func queryPKE() {
@@ -510,6 +521,11 @@ extension BLEKeyManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral,
                     didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let data = characteristic.value else { return }
+        // 模块对 PKESET / OEPKE 这类 ASCII 指令的回包也走同一个通道，
+        // 单独解出来写日志，方便在「蓝牙」页确认模块到底认没认
+        if let txt = String(data: data, encoding: .utf8), txt.contains("PKE") {
+            log("模块：" + txt.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         let hex = KD.bytesToHex([UInt8](data))
         rxBuffer += hex.uppercased()
         var frames: [String] = []
