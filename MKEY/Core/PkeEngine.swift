@@ -29,6 +29,7 @@ final class PkeEngine: ObservableObject {
     private let unlockCooldown: TimeInterval = 8
     private var lastNearAt: Date = .distantPast
     private var lastLockAt: Date = .distantPast
+    private var linkStartAt: Date = .distantPast
 
     func update(rssi: Int) {
         guard rssi < 0 else { return }
@@ -43,6 +44,13 @@ final class PkeEngine: ObservableObject {
         }
 
         // 中位数距离：比单拍稳，人走到 12 m 外不会再被一个高读数拽回来
+        // 刚连上的一两拍不算：样本里还混着上一次连接的旧值，
+        // 拿旧弱信号算中位数会把"人刚走近"误判成"已经走远"
+        guard samples.count >= 2 else {
+            stateText = "校准中"
+            return
+        }
+
         let smooth = samples.sorted()[samples.count / 2]
         let d = pow(10.0, (txPower - Double(smooth)) / (10 * n))
         meters = (d * 10).rounded() / 10
@@ -86,8 +94,10 @@ final class PkeEngine: ObservableObject {
             }
             if lastDir != -1 { lastDir = -1; hitCount = 0 }
             hitCount += 1
-            stateText = weak ? "信号变弱，判定远离 \(hitCount)/3" : "远离中 \(meters) m"
-            if hitCount >= 3 {
+            // 信号明显变弱时只剩很短的机会发指令，两拍就够；按距离判的还是三拍
+            let need = weak ? 2 : 3
+            stateText = weak ? "信号变弱，判定远离 \(hitCount)/\(need)" : "远离中 \(meters) m"
+            if hitCount >= need {
                 isUnlocked = false
                 hitCount = 0
                 stateText = "已远离，上锁"
@@ -106,12 +116,21 @@ final class PkeEngine: ObservableObject {
         Int((-59.0 - 22.0 * log10(max(m, 0.5))).rounded())
     }
 
+    /// 每段连接重新开始计数：断开重连后不能拿旧样本继续判
+    func linkReset() {
+        samples.removeAll()
+        hitCount = 0
+        lastDir = 0
+        linkStartAt = Date()
+    }
+
     func reset() {
         hitCount = 0
         lastDir = 0
         isUnlocked = false
         lastNearAt = .distantPast
         lastLockAt = .distantPast
+        linkStartAt = .distantPast
         samples.removeAll()
         meters = 0
         stateText = "待机"
