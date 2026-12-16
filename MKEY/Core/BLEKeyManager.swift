@@ -58,6 +58,9 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var autoReconnect = false
     /// 等连上就要发的指令（用户先点解锁、再等链路）
     private var pendingCommand: CarCommand?
+    /// 等随机码回来就立刻发的指令（点下去不等人）
+    private var queuedAfterRandkey: CarCommand?
+    private var queuedCompletion: ((Bool) -> Void)?
     private var connectingSince: Date?
 
     private weak var state: AppState?
@@ -237,19 +240,34 @@ final class BLEKeyManager: NSObject, ObservableObject {
             completion?(false)
             return
         }
-        refreshRandkeyIfNeeded { [weak self] ok in
-            guard let self else { return }
-            guard ok else {
-                self.log("拿不到随机码，\(command.title) 没发出去")
-                completion?(false)
-                return
+        // 随机码 1.5 秒就废，趁新鲜直接发
+        if !randkey.isEmpty, Date().timeIntervalSince(randkeyTime) < 1.2 {
+            fire(command, completion: completion)
+        } else {
+            // 过期了：发刷新帧，等回包立刻发，不再固定等 0.7 秒
+            queuedAfterRandkey = command
+            queuedCompletion = completion
+            let pwd = KD.password(forName: peripheral?.name ?? connectedName)
+            log("随机码过期，刷新后立刻发 \(command.title)")
+            write(KD.resetFrame(password: pwd))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, let cmd = self.queuedAfterRandkey else { return }
+                self.queuedAfterRandkey = nil
+                let c = self.queuedCompletion
+                self.queuedCompletion = nil
+                self.log("刷新随机码超时，\(cmd.title) 没发出去")
+                c?(false)
             }
-            let frame = KD.commandFrame(randkey: self.randkey, sub: command.sub)
-            self.log("下发 \(command.title) → \(KD.bytesToHex(frame))")
-            self.write(frame)
-            self.armWatchdog(command)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { completion?(true) }
         }
+    }
+
+    /// 真正写指令帧；随机码已经是新的，直接发，回调立刻返回给 UI
+    private func fire(_ command: CarCommand, completion: ((Bool) -> Void)?) {
+        let frame = KD.commandFrame(randkey: randkey, sub: command.sub)
+        log("下发 \(command.title) → \(KD.bytesToHex(frame))")
+        write(frame)
+        armWatchdog(command)
+        completion?(true)
     }
 
     /// 指令发出后 3 秒没有任何回包 → 认为链路卡住，清队列并重连
@@ -284,18 +302,6 @@ final class BLEKeyManager: NSObject, ObservableObject {
         guard phase == .ready else { return }
         write(KD.pkeGetFrame)
         log("查询 PKE 状态")
-    }
-
-    private func refreshRandkeyIfNeeded(_ done: @escaping (Bool) -> Void) {
-        if !randkey.isEmpty, Date().timeIntervalSince(randkeyTime) < 1.2 {
-            done(true); return
-        }
-        let pwd = KD.password(forName: peripheral?.name ?? connectedName)
-        write(KD.resetFrame(password: pwd))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            guard let self else { return }
-            done(!self.randkey.isEmpty)
-        }
     }
 
     // MARK: - 重连
@@ -518,6 +524,13 @@ extension BLEKeyManager: CBPeripheralDelegate {
                 randkeyTime = Date()
                 if !handshaked { markReady() } else { startRssiWatch() }
                 log("拿到随机码 \(rk)")
+                // 有排队的指令：随机码刚落地，立刻发出去
+                if let cmd = queuedAfterRandkey {
+                    queuedAfterRandkey = nil
+                    let c = queuedCompletion
+                    queuedCompletion = nil
+                    fire(cmd, completion: c)
+                }
             } else {
                 log("回包 cmd=\(reply.cmd) trcd=\(reply.trcd) msg=\(reply.msg)")
             }
