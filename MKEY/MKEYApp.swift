@@ -4,7 +4,7 @@ import UIKit
 @main
 struct MKEYApp: App {
     @StateObject private var state = AppState()
-    @StateObject private var ble = BLEKeyManager()
+    @StateObject private var ble = BLEKeyManager.shared
 
     init() {
         // 深色/浅色由 App 自己按时间切，不用系统外观
@@ -17,6 +17,17 @@ struct MKEYApp: App {
                 .environmentObject(state)
                 .environmentObject(ble)
                 .preferredColorScheme(state.isNight ? .dark : .light)
+                .onOpenURL { url in
+                    // NFC 贴纸 / 快捷指令：mkey://unlock | mkey://lock | mkey://trunk
+                    guard url.scheme?.lowercased() == "mkey" else { return }
+                    let host = (url.host ?? url.path).lowercased()
+                    switch host {
+                    case "unlock", "open": ble.triggerFromTag(.unlock)
+                    case "lock":           ble.triggerFromTag(.lock)
+                    case "trunk":          ble.triggerFromTag(.trunk)
+                    default: break
+                    }
+                }
                 .onAppear {
                     ble.bind(state: state)
                     state.pkeEngine.onAction = { cmd in
