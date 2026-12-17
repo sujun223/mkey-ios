@@ -63,6 +63,9 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var connectingSince: Date?
     /// 断链判定"走远了"，重连后要补发一次上锁
     private var lockOnReconnect = false
+    /// 断开那一刻是否处于"已解锁"状态。必须在断开时抄下来：
+    /// linkReset() 会清掉 PkeEngine 的解锁状态，12 秒后就不能再问它了
+    private var pendingLeaveUnlock = false
     private var lockPendingAt: Date?
     /// 断开代数：短暂抖动重连成功就把计时器作废
     private var disconnectGen = 0
@@ -231,20 +234,25 @@ final class BLEKeyManager: NSObject, ObservableObject {
         // 上次是"断开超过 12 秒"判定走远才重连上的：先确认人没回到车边，再补发上锁
         if lockOnReconnect {
             lockOnReconnect = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
                 let cur = self.rssi
                 let expired = self.lockPendingAt.map { Date().timeIntervalSince($0) > 900 } ?? false
                 self.lockPendingAt = nil
                 if expired {
+                    self.pendingLeaveUnlock = false
                     self.log("离开检测已过期，不再补发上锁")
                     return
                 }
-                if let s = SettingsStore.shared.snapshot(), cur >= PkeEngine.unlockThreshold(s) {
+                // cur >= 0 表示这一轮还没读到有效信号，不能拿它当"在车边"：
+                // 断开已经超过 12 秒或断开前信号就很弱，照发上锁
+                if let s = SettingsStore.shared.snapshot(), cur < 0, cur >= PkeEngine.unlockThreshold(s) {
+                    self.pendingLeaveUnlock = false
                     self.log("重连后已在车边（\(cur)），不补发上锁")
                     return
                 }
                 self.log("断开过（\(cur)），补发上锁")
+                self.pendingLeaveUnlock = false
                 self.state?.pkeEngine.markLocked()
                 self.send(.lock)
             }
@@ -262,6 +270,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
     // MARK: - 发指令
 
     func send(_ command: CarCommand, completion: ((Bool) -> Void)? = nil) {
+        if command == .unlock { pendingLeaveUnlock = false }
         if phase != .ready || !handshaked {
             log("链路没就绪，先连上再发 \(command.title)")
             pendingCommand = command
@@ -512,13 +521,15 @@ extension BLEKeyManager: CBCentralManagerDelegate {
                 log("断开时信号已弱，重连后补发上锁")
             }
             if s.lockOnDisconnect {
+                pendingLeaveUnlock = true
+                lockPendingAt = Date()
                 disconnectGen += 1
                 let gen = disconnectGen
                 DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
                     guard let self, self.disconnectGen == gen,
                           self.phase != .ready,
                           SettingsStore.shared.snapshot()?.pkeEnabled == true,
-                          self.state?.pkeEngine.wasUnlocked == true else { return }
+                          self.pendingLeaveUnlock else { return }
                     self.lockOnReconnect = true
                     self.lockPendingAt = Date()
                     self.log("蓝牙断开超过 12 秒（走远），重连后立刻上锁")
