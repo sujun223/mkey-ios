@@ -38,6 +38,8 @@ final class PkeEngine: ObservableObject {
     /// 最近一次真的发出解锁的时间：断链重连频繁时用它节流，别一秒一发
     private var lastUnlockAt: Date = .distantPast
     private var lastLockAt: Date = .distantPast
+    /// 信号第一次掉到上锁线以下的时间：要连续弱 3 秒才认走远
+    private var farSince: Date?
     private var linkStartAt: Date = .distantPast
 
     var wasUnlocked: Bool { isUnlocked }
@@ -46,6 +48,7 @@ final class PkeEngine: ObservableObject {
     func markLocked() {
         isUnlocked = false
         hitCount = 0
+        farSince = nil
         peak = -999
         lastLockAt = Date()
         stateText = "已远离，上锁"
@@ -80,18 +83,21 @@ final class PkeEngine: ObservableObject {
 
         let weak = smooth <= -97 || rssi <= -99
         let near = smooth >= unlockTh && !weak
-        let dropped = isUnlocked && peak - smooth >= 8
-        let far = smooth <= lockTh || weak || dropped
+        // 掉 8 dB 只有在已经掉到上锁线以下才算走远：
+        // 站在车边开门、身体挡一下信号也会掉 8 dB，不能因此锁车
+        let dropped = isUnlocked && peak - smooth >= 8 && smooth <= lockTh
+        let far = smooth <= lockTh || weak
         let now = Date()
 
         if near {
             lastNearAt = now
             if smooth > peak { peak = smooth }
+            farSince = nil
             if lastDir != 1 { lastDir = 1; hitCount = 0 }
             hitCount += 1
             stateText = "靠近中 \(smooth) dBm"
             let need = smooth >= unlockTh + 6 ? 1 : 2
-            if !isUnlocked, hitCount >= need, now.timeIntervalSince(lastUnlockAt) > 15 {
+            if !isUnlocked, hitCount >= need, now.timeIntervalSince(lastUnlockAt) > 3 {
                 isUnlocked = true
                 unlockedAt = now
                 lastUnlockAt = now
@@ -123,6 +129,11 @@ final class PkeEngine: ObservableObject {
             // 只要中间解锁过一次，就不再受这个限制，走远就得能再锁上
             guard isUnlocked || now.timeIntervalSince(lastLockAt) > 45 else {
                 stateText = "已上锁"
+                return
+            }
+            if farSince == nil { farSince = now }
+            guard let fs = farSince, now.timeIntervalSince(fs) >= 3 else {
+                stateText = "远离确认中 \(smooth) dBm"
                 return
             }
             if lastDir != -1 { lastDir = -1; hitCount = 0 }
@@ -176,6 +187,7 @@ final class PkeEngine: ObservableObject {
         lastSmooth = 0
         peak = -999
         isUnlocked = false
+        farSince = nil
         linkStartAt = Date()
     }
 
@@ -189,6 +201,7 @@ final class PkeEngine: ObservableObject {
         linkStartAt = .distantPast
         samples.removeAll()
         peak = -999
+        farSince = nil
         meters = 0
         lastSmooth = 0
         stateText = "待机"
