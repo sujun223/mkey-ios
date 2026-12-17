@@ -108,10 +108,10 @@ struct PkeView: View {
                 Text("现场校准")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(MColor.text(night))
-                Text("站到你想解锁的位置点第一个，再走到想上锁的位置点第二个。比拖米数准，模块信号偏弱也能用。")
+                Text(state.calibrateHint)
                     .font(.system(size: 11))
                     .lineSpacing(2)
-                    .foregroundColor(MColor.sub(night).opacity(0.9))
+                    .foregroundColor(state.calibrateStep == 3 ? MColor.blue : MColor.sub(night).opacity(0.9))
 
                 HStack(spacing: 10) {
                     caliButton("这里解锁", "\(state.unlockThreshold) dBm") {
