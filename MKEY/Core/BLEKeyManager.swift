@@ -153,12 +153,12 @@ final class BLEKeyManager: NSObject, ObservableObject {
         writeQueue.removeAll()
         log("连接 \(connectedName)")
         central.connect(p, options: nil)
-        // 连接超时兜底：6 秒没连上就断开重来
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+        // 连接超时兜底：5 秒没连上就断开重来（模块只容忍 5.6 秒未握手链路）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.phase == .connecting else { return }
-            self.log("连接超时，重试")
+            self.log("连接超时，0.3 秒后重试")
             if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
-            self.scheduleReconnect(after: 1)
+            self.scheduleReconnect(after: 0.3)
         }
     }
 
@@ -395,6 +395,10 @@ final class BLEKeyManager: NSObject, ObservableObject {
     // MARK: - RSSI / 保活（事件驱动：读完一次立刻预约下一次，后台被唤醒也能续上）
 
     private var rssiLoopOn = false
+    /// 分档轮询：人在动就 0.4 秒一拍，静止一会儿降到 1.5 秒省电
+    private var pollInterval: TimeInterval = 0.4
+    private var lastPollRssi = 0
+    private var stableSince = Date()
     private var lastAutoScanAt = Date.distantPast
     private var didStart = false
     private var readCount = 0
@@ -403,6 +407,9 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private func startRssiWatch() {
         guard !rssiLoopOn else { return }
         rssiLoopOn = true
+        pollInterval = 0.4
+        stableSince = Date()
+        lastPollRssi = 0
         pollRssi()
     }
 
@@ -413,8 +420,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private func pollRssi() {
         guard rssiLoopOn, let p = peripheral, p.state == .connected else { return }
         p.readRSSI()
-        // 0.4 秒一拍：两拍采样只要 0.8 秒，走到车边不用干等
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        // 有人动就 0.4 秒一拍（两拍 0.8 秒），静止后放慢，省电不牺牲灵敏度
+        DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) { [weak self] in
             self?.pollRssi()
         }
     }
@@ -529,7 +536,7 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         log("连接失败：\(error?.localizedDescription ?? "未知")")
         phase = .failed
         connectingSince = nil
-        if autoReconnect { scheduleReconnect(after: 2) }
+        if autoReconnect { scheduleReconnect(after: 0.3) }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -579,7 +586,8 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         handshakeTimer?.invalidate()
         watchdog?.invalidate()
         if state?.pkeEnabled == true { autoReconnect = true }
-        if autoReconnect { scheduleReconnect(after: 0.6) }
+        // 模块被别的设备抢着连时会来回抖，重试要快，别等半秒以上
+        if autoReconnect { scheduleReconnect(after: 0.3) }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -679,6 +687,13 @@ extension BLEKeyManager: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         rssi = RSSI.intValue
+        if lastPollRssi != 0, abs(rssi - lastPollRssi) >= 4 {
+            pollInterval = 0.4
+            stableSince = Date()
+        } else if Date().timeIntervalSince(stableSince) > 30 {
+            pollInterval = 1.5
+        }
+        lastPollRssi = rssi
         state?.pkeEngine.update(rssi: rssi)
         if readCount % 5 == 0, let e = state?.pkeEngine {
             log("PKE \(rssi) dBm / \(String(format: "%.1f", e.meters)) m / \(e.stateText)")
