@@ -169,6 +169,21 @@ final class AppState: ObservableObject {
     // MARK: - 阈值
 
     var calibrated: Bool { unlockRssi != 0 || lockRssi != 0 }
+
+    /// 校准到第几步：1 还没定解锁点，2 还没定上锁点，3 已完成
+    var calibrateStep: Int {
+        if unlockRssi == 0 { return 1 }
+        if lockRssi == 0 { return 2 }
+        return 3
+    }
+
+    var calibrateHint: String {
+        switch calibrateStep {
+        case 1: return "第 1 步：站到车边 1~2 米，点下面「这里解锁」"
+        case 2: return "第 2 步：退到 6~8 米（你想让它自动锁车的距离），点「这里上锁」"
+        default: return "已校准：解锁 \(unlockThreshold) dBm / 上锁 \(lockThreshold) dBm"
+        }
+    }
     var unlockThreshold: Int { PkeEngine.unlockThreshold(SettingsStore.shared.current) }
     var lockThreshold: Int { PkeEngine.lockThreshold(SettingsStore.shared.current) }
 
@@ -184,7 +199,7 @@ final class AppState: ObservableObject {
         guard v != 0 else { calibrateNote = "信号还没读到，等两秒再点"; return }
         unlockRssi = v
         syncSettings()
-        calibrateNote = "解锁点已记成 \(v) dBm"
+        calibrateNote = "解锁点 \(v) dBm，退到 6~8 米点「这里上锁」"
         objectWillChange.send()
     }
 
@@ -196,7 +211,9 @@ final class AppState: ObservableObject {
         let fixed = min(v, u - 6)
         lockRssi = fixed
         syncSettings()
-        calibrateNote = fixed == v ? "上锁点已记成 \(fixed) dBm" : "这里比解锁点还近，已往外挪到 \(fixed) dBm"
+        calibrateNote = fixed == v
+            ? "上锁点 \(fixed) dBm，校准完成"
+            : "这里比解锁点还近，已往外挪到 \(fixed) dBm"
         objectWillChange.send()
     }
 
