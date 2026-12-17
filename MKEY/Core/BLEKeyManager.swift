@@ -170,7 +170,11 @@ final class BLEKeyManager: NSObject, ObservableObject {
         }
         guard let id = uuid,
               let p = central.retrievePeripherals(withIdentifiers: [id]).first else {
-            log("没有历史模块记录，需要扫描")
+            log("没有历史模块记录，自动扫描")
+            if state?.pkeEnabled == true, Date().timeIntervalSince(lastAutoScanAt) > 3 {
+                lastAutoScanAt = Date()
+                startScan(duration: 10)
+            }
             return
         }
         autoReconnect = true
@@ -368,6 +372,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
     // MARK: - RSSI / 保活（事件驱动：读完一次立刻预约下一次，后台被唤醒也能续上）
 
     private var rssiLoopOn = false
+    private var lastAutoScanAt = Date.distantPast
     private var readCount = 0
     private var lastWriteAt: Date = .distantPast
 
@@ -511,7 +516,8 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         // 1. 断开前信号已经很弱 —— 立刻认为离开，重连后补发上锁
         // 2. 开着「走远断开就上锁」—— 断开满 12 秒还没回来，也判定离开
         //    （几秒的抖动重连会走 didConnect 把计时作废，不会误锁）
-        let wasUnlocked = state?.pkeEngine.wasUnlocked ?? false
+        let wasUnlocked = (state?.pkeEngine.wasUnlocked ?? false)
+            || (state?.pkeEngine.unlockedRecently ?? false)
         let snapshot = SettingsStore.shared.snapshot()
         if let s = snapshot, s.pkeEnabled, wasUnlocked {
             let signalWasWeak = rssi <= PkeEngine.unlockThreshold(s) - 3
