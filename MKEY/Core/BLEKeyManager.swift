@@ -283,7 +283,15 @@ final class BLEKeyManager: NSObject, ObservableObject {
     func triggerFromTag(_ command: CarCommand) {
         start()
         log("贴纸触发 \(command.title)")
+        if command == .unlock { UserDefaults.standard.set(true, forKey: "mkey.lastUnlockState") }
+        if command == .lock { UserDefaults.standard.set(false, forKey: "mkey.lastUnlockState") }
         send(command)
+    }
+
+    /// 一张贴纸来回切：上次是解锁就锁车，上次是锁车就解锁
+    func triggerToggle() {
+        let unlocked = UserDefaults.standard.bool(forKey: "mkey.lastUnlockState")
+        triggerFromTag(unlocked ? .lock : .unlock)
     }
 
     // MARK: - 发指令
