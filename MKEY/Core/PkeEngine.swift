@@ -29,6 +29,8 @@ final class PkeEngine: ObservableObject {
     private var unlockedAt: Date = .distantPast
     private let unlockCooldown: TimeInterval = 6
     private var lastNearAt: Date = .distantPast
+    /// 最近一次真的发出解锁的时间：断链重连频繁时用它节流，别一秒一发
+    private var lastUnlockAt: Date = .distantPast
     private var lastLockAt: Date = .distantPast
     private var linkStartAt: Date = .distantPast
 
@@ -83,9 +85,10 @@ final class PkeEngine: ObservableObject {
             hitCount += 1
             stateText = "靠近中 \(smooth) dBm"
             let need = smooth >= unlockTh + 6 ? 1 : 2
-            if !isUnlocked, hitCount >= need {
+            if !isUnlocked, hitCount >= need, now.timeIntervalSince(lastUnlockAt) > 15 {
                 isUnlocked = true
                 unlockedAt = now
+                lastUnlockAt = now
                 hitCount = 0
                 peak = smooth
                 stateText = "已靠近，解锁"
@@ -156,11 +159,15 @@ final class PkeEngine: ObservableObject {
     }
 
     /// 每段连接重新开始计数：断开重连后不能拿旧样本继续判
+    /// 同时把 isUnlocked 清掉：模块自己断过一次就可能已经落锁，
+    /// 站在车边重连时要能重新补一次解锁（用 lastUnlockAt 节流防止刷指令）
     func linkReset() {
         samples.removeAll()
         hitCount = 0
         lastDir = 0
         lastSmooth = 0
+        peak = -999
+        isUnlocked = false
         linkStartAt = Date()
     }
 
@@ -170,6 +177,7 @@ final class PkeEngine: ObservableObject {
         isUnlocked = false
         lastNearAt = .distantPast
         lastLockAt = .distantPast
+        lastUnlockAt = .distantPast
         linkStartAt = .distantPast
         samples.removeAll()
         peak = -999
