@@ -19,6 +19,7 @@ struct PkeView: View {
                     calibrateCard
                     sliders
                     geoCard
+                    nfcCard
                     rows
                     hint
                 }
@@ -287,6 +288,45 @@ struct PkeView: View {
                 .foregroundColor(good ? Color(hex: 0x37D67A) : MColor.sub(night))
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
+    }
+
+    // MARK: - NFC 贴纸
+
+    private var nfcCard: some View {
+        MCard(night: night, padding: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "wave.3.right.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(MColor.blue)
+                    Text("NFC 贴纸")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(MColor.text(night))
+                }
+                Text("iPhone 不能写贴纸（系统不给自签 App 开 NFC 写入权限），贴纸用安卓版 M KEY 写一张就好。iPhone 这边只要在「快捷指令 → 自动化 → NFC」里贴一下这张卡、动作选「解锁车辆」、关掉「运行前询问」。")
+                    .font(.system(size: 11))
+                    .lineSpacing(2.5)
+                    .foregroundColor(MColor.sub(night).opacity(0.9))
+                Text("贴纸坏了：在快捷指令里左滑删掉旧的那条自动化，拿新卡重新注册一次即可。贴纸里只有一句指令，App 不保存贴纸记录，所以没有需要清理的绑定。")
+                    .font(.system(size: 11))
+                    .lineSpacing(2.5)
+                    .foregroundColor(MColor.sub(night).opacity(0.9))
+                HStack(spacing: 10) {
+                    Button {
+                        UIApplication.shared.open(URL(string: "shortcuts://")!)
+                    } label: {
+                        Text("打开快捷指令")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MColor.blue))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 22)
     }
 
     private var hint: some View {
