@@ -28,6 +28,19 @@ struct MKeyLockIntent: AppIntent {
     }
 }
 
+/// 一张贴纸搞定：上次解锁过就锁车，否则解锁
+@available(iOS 16.0, *)
+struct MKeyToggleIntent: AppIntent {
+    static var title: LocalizedStringResource = "MKEY 开/锁切换"
+    static var description: IntentDescription = IntentDescription("贴一下切换：已解锁就锁车，已锁车就解锁")
+    static var openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { BLEKeyManager.shared.triggerToggle() }
+        return .result()
+    }
+}
+
 @available(iOS 16.0, *)
 struct MKeyTrunkIntent: AppIntent {
     static var title: LocalizedStringResource = "MKEY 开尾箱"
@@ -51,6 +64,10 @@ struct MKeyShortcuts: AppShortcutsProvider {
                     phrases: ["用 \(.applicationName) 锁车"],
                     shortTitle: "锁车",
                     systemImageName: "lock.fill")
+        AppShortcut(intent: MKeyToggleIntent(),
+                    phrases: ["用 \(.applicationName) 开关锁", "\(.applicationName) 切换开关锁"],
+                    shortTitle: "开/锁切换",
+                    systemImageName: "arrow.triangle.2.circlepath")
         AppShortcut(intent: MKeyTrunkIntent(),
                     phrases: ["用 \(.applicationName) 开尾箱"],
                     shortTitle: "开尾箱",
