@@ -146,6 +146,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
         connectedName = p.name ?? "(无名)"
         phase = .connecting
         connectingSince = Date()
+        if linkStartTime == nil { linkStartTime = Date() }
         handshaked = false
         randkey = ""
         rxBuffer = ""
@@ -176,7 +177,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
         guard let id = uuid,
               let p = central.retrievePeripherals(withIdentifiers: [id]).first else {
             log("没有历史模块记录，自动扫描")
-            if state?.pkeEnabled == true, Date().timeIntervalSince(lastAutoScanAt) > 3 {
+            let needScan = (state?.pkeEnabled == true) || pendingCommand != nil
+            if needScan, Date().timeIntervalSince(lastAutoScanAt) > 3 {
                 lastAutoScanAt = Date()
                 startScan(duration: 10)
             }
@@ -216,12 +218,12 @@ final class BLEKeyManager: NSObject, ObservableObject {
         write(frame)
         // 等随机码；1.2 秒没回就再发一次
         handshakeTimer?.invalidate()
-        handshakeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+        handshakeTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
             guard let self else { return }
             if self.randkey.isEmpty {
                 self.log("模块没回随机码，重发握手")
                 self.write(KD.resetFrame(password: pwd))
-                self.handshakeTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
+                self.handshakeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
                     guard let self, self.randkey.isEmpty else { return }
                     self.log("握手无响应，重连一次")
                     if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
@@ -235,10 +237,14 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private func markReady() {
         handshaked = true
         phase = .ready
+        // 有指令在等（贴纸/快捷指令冷启动）：先发指令，模块 PKE 设置往后放，
+        // 能省掉两三次写入和它们的往返，实测快 0.3~0.5 秒
+        let hasPending = pendingCommand != nil
         startRssiWatch()
-        // 握手完成就把模块侧 PKE 打开：模块自己按 RSSI 判距开锁/落锁，
-        // App 不用一直算，后台被挂起一秒也不影响模块自己的判断
-        pushModulePKE()
+        if !hasPending { pushModulePKE() }
+        if let t = linkStartTime {
+            log("链路就绪，用时 \(String(format: "%.2f", Date().timeIntervalSince(t))) 秒")
+        }
 
         // 上次是"断开超过 12 秒"判定走远才重连上的：先确认人没回到车边，再补发上锁
         if lockOnReconnect {
@@ -267,13 +273,13 @@ final class BLEKeyManager: NSObject, ObservableObject {
             }
         }
 
-        // 有排队等着的指令，立刻发
+        // 有排队等着的指令，立刻发（随机码刚到手，正是最"新鲜"的时候）
         if let cmd = pendingCommand {
             pendingCommand = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.send(cmd)
-            }
+            send(cmd)
+            linkStartTime = nil
         }
+        if hasPending { pushModulePKE() }
     }
 
     // MARK: - 贴纸 / 快捷指令触发
@@ -282,6 +288,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
     /// 不要求 App 在前台，自己把链路拉起来、握手、再发指令
     func triggerFromTag(_ command: CarCommand) {
         start()
+        if phase != .ready { linkStartTime = linkStartTime ?? Date() }
         log("贴纸触发 \(command.title)")
         if command == .unlock { UserDefaults.standard.set(true, forKey: "mkey.lastUnlockState") }
         if command == .lock { UserDefaults.standard.set(false, forKey: "mkey.lastUnlockState") }
@@ -401,6 +408,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private var stableSince = Date()
     private var lastAutoScanAt = Date.distantPast
     private var didStart = false
+    /// 本次建链开始时间：用来在日志里报"冷启动到发出指令用了多久"
+    private var linkStartTime: Date?
     private var readCount = 0
     private var lastWriteAt: Date = .distantPast
 
