@@ -19,6 +19,12 @@ final class PkeEngine: ObservableObject {
     /// 由 AppState 注入：真正去发蓝牙指令
     var onAction: ((CarCommand) -> Void)?
 
+    /// 最近 10 分钟内发过解锁（断链时用：linkReset 会清掉 isUnlocked，
+    /// 但人确实是"刚开着车走开"的，不能因此就不上锁）
+    var unlockedRecently: Bool {
+        Date().timeIntervalSince(lastUnlockAt) < 600
+    }
+
     private var hitCount = 0
     private var lastDir = 0     // 1 靠近 -1 远离 0 不动
     private let txPower: Double = -59
@@ -113,7 +119,9 @@ final class PkeEngine: ObservableObject {
                 stateText = "刚连上，等信号稳住"
                 return
             }
-            guard now.timeIntervalSince(lastLockAt) > 300 else {
+            // 上锁后 45 秒内不重复发（阈值边缘来回抖）；
+            // 只要中间解锁过一次，就不再受这个限制，走远就得能再锁上
+            guard isUnlocked || now.timeIntervalSince(lastLockAt) > 45 else {
                 stateText = "已上锁"
                 return
             }
