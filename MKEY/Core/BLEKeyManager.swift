@@ -145,8 +145,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
         writeQueue.removeAll()
         log("连接 \(connectedName)")
         central.connect(p, options: nil)
-        // 连接超时兜底：8 秒没连上就断开重来
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+        // 连接超时兜底：6 秒没连上就断开重来
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.phase == .connecting else { return }
             self.log("连接超时，重试")
             if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
@@ -375,7 +375,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     private func pollRssi() {
         guard rssiLoopOn, let p = peripheral, p.state == .connected else { return }
         p.readRSSI()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+        // 0.4 秒一拍：两拍采样只要 0.8 秒，走到车边不用干等
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             self?.pollRssi()
         }
     }
@@ -537,7 +538,7 @@ extension BLEKeyManager: CBCentralManagerDelegate {
         handshakeTimer?.invalidate()
         watchdog?.invalidate()
         if state?.pkeEnabled == true { autoReconnect = true }
-        if autoReconnect { scheduleReconnect(after: 1.5) }
+        if autoReconnect { scheduleReconnect(after: 0.6) }
     }
 
     func centralManager(_ central: CBCentralManager,
