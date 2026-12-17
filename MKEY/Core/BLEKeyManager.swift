@@ -8,6 +8,9 @@ import CoreBluetooth
 /// - 模块连上就不再广播，所以「列表里看不到」是正常的；重连一律走系统缓存 UUID
 final class BLEKeyManager: NSObject, ObservableObject {
 
+    /// 全局唯一：NFC 贴纸 / 快捷指令在 App 没打开时也要能拿到它
+    static let shared = BLEKeyManager()
+
     // MARK: - 状态
 
     enum Phase: String {
@@ -79,6 +82,8 @@ final class BLEKeyManager: NSObject, ObservableObject {
     }
 
     func start() {
+        guard !didStart else { return }
+        didStart = true
         let opts: [String: Any] = [
             CBCentralManagerOptionRestoreIdentifierKey: "com.mkey.central",
             CBCentralManagerOptionShowPowerAlertKey: true
@@ -271,6 +276,16 @@ final class BLEKeyManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - 贴纸 / 快捷指令触发
+
+    /// NFC 贴纸、快捷指令、mkey:// 链接都走这里：
+    /// 不要求 App 在前台，自己把链路拉起来、握手、再发指令
+    func triggerFromTag(_ command: CarCommand) {
+        start()
+        log("贴纸触发 \(command.title)")
+        send(command)
+    }
+
     // MARK: - 发指令
 
     func send(_ command: CarCommand, completion: ((Bool) -> Void)? = nil) {
@@ -373,6 +388,7 @@ final class BLEKeyManager: NSObject, ObservableObject {
 
     private var rssiLoopOn = false
     private var lastAutoScanAt = Date.distantPast
+    private var didStart = false
     private var readCount = 0
     private var lastWriteAt: Date = .distantPast
 
