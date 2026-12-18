@@ -33,7 +33,7 @@ final class PkeEngine: ObservableObject {
     private var samples: [Int] = []
     private var peak = -999
     private var unlockedAt: Date = .distantPast
-    private let unlockCooldown: TimeInterval = 6
+    private let unlockCooldown: TimeInterval = 4
     private var lastNearAt: Date = .distantPast
     /// 最近一次真的发出解锁的时间：断链重连频繁时用它节流，别一秒一发
     private var lastUnlockAt: Date = .distantPast
@@ -60,7 +60,7 @@ final class PkeEngine: ObservableObject {
         guard rssi < 0 else { return }
 
         samples.append(rssi)
-        if samples.count > 3 { samples.removeFirst() }
+        if samples.count > 5 { samples.removeFirst() }
 
         guard let s = SettingsStore.shared.snapshot(), s.pkeEnabled else {
             stateText = "未开启"
@@ -68,12 +68,16 @@ final class PkeEngine: ObservableObject {
             return
         }
 
-        guard samples.count >= 2 else {
+        guard samples.count >= 3 else {
             stateText = "校准中"
             return
         }
 
-        let smooth = samples.sorted()[samples.count / 2]
+        // 中位数抗抖动，最大值用来"提前一点"认出靠近/走远
+        let sortedSamples = samples.sorted()
+        let smooth = sortedSamples[sortedSamples.count / 2]
+        let recentMax = sortedSamples[sortedSamples.count - 1]
+        let recentMin = sortedSamples[0]
         lastSmooth = smooth
         let d = pow(10.0, (txPower - Double(smooth)) / (10 * n))
         meters = (d * 10).rounded() / 10
@@ -82,11 +86,11 @@ final class PkeEngine: ObservableObject {
         let lockTh = PkeEngine.lockThreshold(s)
 
         let weak = smooth <= -97 || rssi <= -99
-        let near = smooth >= unlockTh && !weak
-        // 掉 8 dB 只有在已经掉到上锁线以下才算走远：
-        // 站在车边开门、身体挡一下信号也会掉 8 dB，不能因此锁车
-        let dropped = isUnlocked && peak - smooth >= 8 && smooth <= lockTh
-        let far = smooth <= lockTh || weak
+        let near = recentMax >= unlockTh && !weak
+        // 走远不靠绝对阈值：这套模块在 3~5 米就有 -75 左右，上锁线根本掉不到。
+        // 改成"相对靠近峰值掉 8 dB，且已经不满足靠近"，再配合 2 秒确认
+        let dropped = peak > -200 && peak - smooth >= 8 && smooth < unlockTh
+        let far = weak || smooth <= lockTh || dropped
         let now = Date()
 
         if near {
@@ -96,7 +100,8 @@ final class PkeEngine: ObservableObject {
             if lastDir != 1 { lastDir = 1; hitCount = 0 }
             hitCount += 1
             stateText = "靠近中 \(smooth) dBm"
-            let need = smooth >= unlockTh + 6 ? 1 : 2
+            // 用最近 5 拍的最强值判"够不够近"，单拍抖动不会把计数清零
+            let need = recentMax >= unlockTh + 4 ? 1 : 2
             if !isUnlocked, hitCount >= need, now.timeIntervalSince(lastUnlockAt) > 3 {
                 isUnlocked = true
                 unlockedAt = now
@@ -121,24 +126,24 @@ final class PkeEngine: ObservableObject {
                 stateText = distanceText
                 return
             }
-            guard now.timeIntervalSince(linkStartAt) > 5 else {
+            guard now.timeIntervalSince(linkStartAt) > 3 else {
                 stateText = "刚连上，等信号稳住"
                 return
             }
             // 上锁后 45 秒内不重复发（阈值边缘来回抖）；
             // 只要中间解锁过一次，就不再受这个限制，走远就得能再锁上
-            guard isUnlocked || now.timeIntervalSince(lastLockAt) > 45 else {
+            guard isUnlocked || now.timeIntervalSince(lastLockAt) > 30 else {
                 stateText = "已上锁"
                 return
             }
             if farSince == nil { farSince = now }
-            guard let fs = farSince, now.timeIntervalSince(fs) >= 3 else {
+            guard let fs = farSince, now.timeIntervalSince(fs) >= 2.0 else {
                 stateText = "远离确认中 \(smooth) dBm"
                 return
             }
             if lastDir != -1 { lastDir = -1; hitCount = 0 }
             hitCount += 1
-            let need = (weak || dropped) ? 2 : 3
+            let need = (weak || recentMin < unlockTh - 4) ? 1 : 2
             if dropped {
                 stateText = "信号掉了 \(peak - smooth) dB，判定远离 \(hitCount)/\(need)"
             } else if weak {
@@ -157,7 +162,7 @@ final class PkeEngine: ObservableObject {
             return
         }
 
-        if isUnlocked, smooth > peak { peak = smooth }
+        if smooth > peak { peak = smooth }
         stateText = "\(smooth) dBm · 约 \(String(format: "%.1f", meters)) m"
     }
 
