@@ -696,11 +696,13 @@ extension BLEKeyManager: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         rssi = RSSI.intValue
-        if lastPollRssi != 0, abs(rssi - lastPollRssi) >= 4 {
+        // 只降一档、而且门槛放低：上一版静止 30 秒就降到 1.5 秒，
+        // 站在车边信号本来就不怎么变，结果每拍 1.5 秒，解锁要等 5~8 秒
+        if lastPollRssi != 0, abs(rssi - lastPollRssi) >= 2 {
             pollInterval = 0.4
             stableSince = Date()
-        } else if Date().timeIntervalSince(stableSince) > 30 {
-            pollInterval = 1.5
+        } else if Date().timeIntervalSince(stableSince) > 90 {
+            pollInterval = 0.8
         }
         lastPollRssi = rssi
         state?.pkeEngine.update(rssi: rssi)
